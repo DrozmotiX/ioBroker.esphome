@@ -32,6 +32,7 @@ import EsphomeDeviceManagement, {
     isWifiSignalSensor,
 } from './lib/deviceManagement';
 import ClientDetails from './lib/helpers';
+import { getAdapterHelp } from './lib/help';
 import stateAttr from './lib/stateAttr'; // Load attribute library
 import YamlFileManager from './lib/yamlFileManager';
 
@@ -1566,6 +1567,12 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                 return;
             }
             switch (obj.command) {
+                case 'help':
+                    if (obj.callback) {
+                        this.sendTo(obj.from, obj.command, getAdapterHelp(this.namespace, this.config), obj.callback);
+                    }
+                    break;
+
                 // Front End message handler to load ESPHome Dashboard dropDown with all available versions
                 case 'getESPHomeDashboardVersion':
                     this.sendTo(obj.from, obj.command, this.dashboard.getDashboardVersionDropDown(), obj.callback);
