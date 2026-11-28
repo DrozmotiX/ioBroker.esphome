@@ -260,7 +260,7 @@
 						"bleForwardInstance": {
 							"newLine": true,
 							"type": "instance",
-							"adapter": "ble",
+							"adapter": "ble2",
 							"allowDeactivate": true,
 							"xs": 12,
 							"sm": 12,

@@ -498,8 +498,8 @@ When an RGBW-capable light is detected (i.e. it exposes a `white` state), the ad
 
 ESPHome devices with the [`bluetooth_proxy`](https://esphome.io/components/bluetooth_proxy/) component receive the
 advertisements of the Bluetooth Low Energy devices around them: thermometers, plant sensors, buttons and so on.
-This adapter can pass these advertisements on to the [BLE adapter](https://github.com/AlCalzone/ioBroker.ble)
-(ioBroker.ble), which decodes them (BTHome, Xiaomi, RuuviTag, ...) and creates the states. Several proxies
+This adapter can pass these advertisements on to the [BLE adapter](https://github.com/SimonFischer04/ioBroker.ble2)
+(ioBroker.ble2), which decodes them (BTHome, Xiaomi, RuuviTag, ...) and creates the states. Several proxies
 distributed in the house then work like one receiver with a long range, without a Bluetooth stick at the ioBroker host.
 
 1. Add the component to the YAML of the device, it needs an ESP32:
@@ -510,7 +510,7 @@ distributed in the house then work like one receiver with a long range, without 
     bluetooth_proxy:
     ```
 
-2. Install the BLE adapter in a version that accepts advertisements from other adapters. If the ioBroker host has no
+2. Install the BLE adapter (ioBroker.ble2) in a version that accepts advertisements from other adapters. If the ioBroker host has no
    Bluetooth hardware, disable "Use the Bluetooth adapter of this host" in its settings.
 3. In the main settings of this adapter, select the instance of the BLE adapter under **Forward BLE advertisements
    to**. Nothing is forwarded while no instance is selected.
@@ -558,9 +558,10 @@ If you like my work, please consider a personal donation
 
 ### **WORK IN PROGRESS**
 
-- (@SimonFischer04) **NEW**: Bluetooth proxies: the BLE advertisements devices with the `bluetooth_proxy` component receive can be forwarded to the BLE adapter (ioBroker.ble), which decodes them (BTHome, Xiaomi, RuuviTag, ...). Select its instance under "Forward BLE advertisements to" in the main settings; nothing is forwarded by default
+- (@SimonFischer04) **NEW**: Bluetooth proxies: the BLE advertisements devices with the `bluetooth_proxy` component receive can be forwarded to the BLE adapter (ioBroker.ble2), which decodes them (BTHome, Xiaomi, RuuviTag, ...). Select its instance under "Forward BLE advertisements to" in the main settings; nothing is forwarded by default
 - (@SimonFischer04) **NEW**: Bluetooth proxies with `bluetooth_proxy: active: true` let the BLE adapter connect to BLE devices (read, write, notifications), e.g. to set the clock of a thermometer. Needs a BLE adapter that supports connections through gateways
 - (@SimonFischer04) **NEW**: Bluetooth proxies support the command `gatt:writeSequence` of the BLE adapter, which it uses for firmware updates of pvvx thermometers
+- (@SimonFischer04) **NEW**: The instances of the BLE adapter under its current name ioBroker.ble2 (`ble2.0`, ...) can be selected as target
 - (@DutchmanNL) **ENHANCED**: A message of a device the ESPHome API library cannot read (for example a date, time, valve, event or update entity, #566) is logged as one warning with the message type instead of two raw errors
 - (@DutchmanNL) **FIXED**: A release no longer ends with a failed deploy when the Sentry server cannot be reached. npm and the GitHub release were published, only the Sentry release information failed (2.0.0-beta.1, beta.2). Sentry is now informed in its own step, with retries
 

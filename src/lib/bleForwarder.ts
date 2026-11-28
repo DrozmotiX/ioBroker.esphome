@@ -3,7 +3,7 @@ import type { Client, DeviceInfoResponse } from '@2colors/esphome-native-api';
 // Forwards the BLE advertisements ESPHome Bluetooth proxies receive to the ioBroker.ble adapter.
 //
 // ioBroker.ble decodes advertisements (BTHome, Xiaomi, ...) and accepts them from other adapters over its
-// gateway interface "ble-gateway/1": sendTo('ble.0', 'gateway:advertisements', { gatewayId, items }).
+// gateway interface "ble-gateway/1": sendTo('ble2.0', 'gateway:advertisements', { gatewayId, items }).
 // This adapter owns the API connection to the device, so it is the one that can deliver them. It passes the
 // raw payload on without looking into it; everything that is Bluetooth knowledge stays in ioBroker.ble.
 
@@ -87,9 +87,10 @@ const defaultOptions: BleForwarderOptions = {
 };
 
 /**
- * The instance of ioBroker.ble the advertisements are forwarded to
+ * The instance of ioBroker.ble the advertisements are forwarded to. Both adapter names offer the gateway
+ * interface: "ble2" (the current one) and "ble".
  *
- * @param setting - Value of the setting "bleForwardInstance", e.g. "ble.0"
+ * @param setting - Value of the setting "bleForwardInstance", e.g. "ble2.0"
  * @returns The instance, null when forwarding is disabled
  */
 export function bleTargetInstance(setting: unknown): string | null {
@@ -97,7 +98,7 @@ export function bleTargetInstance(setting: unknown): string | null {
         return null;
     }
     const instance = setting.trim().replace(/^system\.adapter\./, '');
-    return /^ble\.\d+$/.test(instance) ? instance : null;
+    return /^ble2?\.\d+$/.test(instance) ? instance : null;
 }
 
 /**

@@ -26,7 +26,7 @@
     "esphome.io": "esphome.io",
     "example.yaml": "example.yaml",
     "hlpConfigStates": "Crear estados de configuración para cada entidad para mostrar los detalles de configuración del dispositivo",
-    "hlpBleForwardInstance": "Instancia del adaptador BLE (ioBroker.ble) que recibe los anuncios Bluetooth de los dispositivos con bluetooth_proxy. Los decodifica (BTHome, Xiaomi, ...) y crea los estados.",
+    "hlpBleForwardInstance": "Instancia del adaptador BLE (ioBroker.ble2) que recibe los anuncios Bluetooth de los dispositivos con bluetooth_proxy. Los decodifica (BTHome, Xiaomi, ...) y crea los estados.",
     "hlpDeviceBuilderVersion": "Versión de ESPHome Device Builder, que proporciona el panel a partir de ESPHome 2026.7.0. \"Auto Detect\" instala la versión más reciente compatible con la versión de ESPHome seleccionada",
     "hlpDiscoveryListeningAddress": "Descubrir solo dispositivos en esta interfaz",
     "hlpESPHomeDashboardVersion": "Elija qué versión de ESPHome Dashboard debe usarse",

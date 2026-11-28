@@ -423,7 +423,7 @@ export class BleGattBridge {
         } else if (error?.code === 'UNSUPPORTED_PROTOCOL' && !this.warnedProtocol) {
             this.warnedProtocol = true;
             this.adapter.log.warn(
-                `${this.target} does not support the protocol ${GATEWAY_PROTOCOL}: connections to BLE devices are not possible. Update ioBroker.ble.`,
+                `${this.target} does not support the protocol ${GATEWAY_PROTOCOL}: connections to BLE devices are not possible. Update ioBroker.ble2.`,
             );
         }
     }

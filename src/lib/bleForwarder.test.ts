@@ -162,10 +162,25 @@ describe('lib/bleForwarder', () => {
             expect(bleTargetInstance('ble.0')).to.equal('ble.0');
             expect(bleTargetInstance(' ble.12 ')).to.equal('ble.12');
             expect(bleTargetInstance('system.adapter.ble.1')).to.equal('ble.1');
+            expect(bleTargetInstance('ble2.0')).to.equal('ble2.0');
+            expect(bleTargetInstance('system.adapter.ble2.3')).to.equal('ble2.3');
         });
 
         it('treats everything else as "do not forward"', () => {
-            for (const setting of ['', '_none', 'ble', 'ble.x', 'esphome.0', 'ble.0.1', undefined, null, 0, {}]) {
+            for (const setting of [
+                '',
+                '_none',
+                'ble',
+                'ble.x',
+                'ble3.0',
+                'ble2',
+                'esphome.0',
+                'ble.0.1',
+                undefined,
+                null,
+                0,
+                {},
+            ]) {
                 expect(bleTargetInstance(setting), JSON.stringify(setting)).to.equal(null);
             }
         });

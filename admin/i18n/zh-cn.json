@@ -26,7 +26,7 @@
     "esphome.io": "esphome.io",
     "example.yaml": "example.yaml",
     "hlpConfigStates": "为每个实体创建配置状态以显示设备配置详细信息",
-    "hlpBleForwardInstance": "接收带有 bluetooth_proxy 的设备的蓝牙广播的 BLE 适配器 (ioBroker.ble) 实例。它会解码这些广播（BTHome、Xiaomi 等）并创建状态。",
+    "hlpBleForwardInstance": "接收带有 bluetooth_proxy 的设备的蓝牙广播的 BLE 适配器 (ioBroker.ble2) 实例。它会解码这些广播（BTHome、Xiaomi 等）并创建状态。",
     "hlpDeviceBuilderVersion": "ESPHome Device Builder 的版本，自 ESPHome 2026.7.0 起由它提供仪表板。\"Auto Detect\" 会安装支持所选 ESPHome 版本的最新版本",
     "hlpDiscoveryListeningAddress": "只发现该接口上的设备",
     "hlpESPHomeDashboardVersion": "选择必须使用哪个版本的 ESPHome Dashboard",
