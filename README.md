@@ -318,6 +318,18 @@ api:
   password: 'MyPassword'
 ```
 
+### MCP and agent help
+
+The adapter advertises `common.supportedMessages.help`. Agents such as pi-agent can use `adapter_help` to read the instance's state paths, controls and relevant settings. [pi-agent documentation](https://github.com/sadam6752-tech/ioBroker.pi-agent#commands-to-other-adapters)
+
+From an ioBroker JavaScript script, substitute the instance you want to query.
+
+```javascript
+sendTo('esphome.0', 'help', {}, response => log(response.help));
+```
+
+The reply contains a `help` string and a `commands` array with `{ command: 'help', write: false }`. Control devices by writing to their writable ioBroker states with `ack: false`.
+
 ## Device Management
 
 ### Add / Modify / Remove ESPHome devices to ioBroker
@@ -562,6 +574,7 @@ If you like my work, please consider a personal donation
 - (@SimonFischer04) **NEW**: Bluetooth proxies with `bluetooth_proxy: active: true` let the BLE adapter connect to BLE devices (read, write, notifications), e.g. to set the clock of a thermometer. Needs a BLE adapter that supports connections through gateways
 - (@SimonFischer04) **NEW**: Bluetooth proxies support the command `gatt:writeSequence` of the BLE adapter, which it uses for firmware updates of pvvx thermometers
 - (@SimonFischer04) **NEW**: The instances of the BLE adapter under its current name ioBroker.ble2 (`ble2.0`, ...) can be selected as target
+- (codex) **NEW**: MCP agents can discover ESPHome states and controls through the read-only `help` message.
 - (@DutchmanNL) **ENHANCED**: A message of a device the ESPHome API library cannot read (for example a date, time, valve, event or update entity, #566) is logged as one warning with the message type instead of two raw errors
 - (@DutchmanNL) **FIXED**: A release no longer ends with a failed deploy when the Sentry server cannot be reached. npm and the GitHub release were published, only the Sentry release information failed (2.0.0-beta.1, beta.2). Sentry is now informed in its own step, with retries
 

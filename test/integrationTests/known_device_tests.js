@@ -131,6 +131,20 @@ exports.runTests = function (suite) {
             expect(obj.common.role).to.equal('info.status');
         });
 
+        it('advertises read-only agent help and answers it over the message bus', async function () {
+            this.timeout(60000);
+
+            const instance = await harness.getAdapterConfig();
+            expect(instance.common.supportedMessages).to.include({ custom: true, deviceManager: true, help: true });
+
+            const reply = await sendToAdapter(harness, 'help', {});
+            expect(reply.commands).to.deep.equal([{ command: 'help', write: false }]);
+            expect(reply.help).to.include(`${NAMESPACE}.<device>.<type>.<key>.<state>`);
+            expect(reply.help).to.include('mDNS auto-discovery is disabled');
+            expect(reply.help).to.include('The integrated ESPHome Dashboard is disabled');
+            expect(reply.help).to.include('write with ack false');
+        });
+
         it('offers adding devices in the device manager', async function () {
             this.timeout(60000);
 
