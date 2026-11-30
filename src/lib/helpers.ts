@@ -58,9 +58,9 @@ class ClientDetails extends DeviceInfo {
     ): void {
         this.apiPassword = apiPassword;
         this.deviceFriendlyName = deviceFriendlyName ? deviceFriendlyName : 'Initialisation needed';
-        this.deviceName = deviceName ? deviceName : 'Initialisation needed';
+        this.deviceName = deviceName || null;
         this.ip = ip;
-        this.mac = macAddress ? macAddress : 'Initialisation needed';
+        this.mac = macAddress || null;
         this.encryptionKey = encryptionKey;
         this.encryptionKeyUsed = encryptionKeyUsed ? encryptionKeyUsed : false;
     }
@@ -87,9 +87,9 @@ class ClientDetails extends DeviceInfo {
     ): void {
         this.apiPassword = !encryptionKeyUsed ? apiPassword : null;
         this.deviceFriendlyName = deviceFriendlyName ? deviceFriendlyName : 'Initialisation needed';
-        this.deviceName = deviceName ? deviceName : 'Initialisation needed';
+        this.deviceName = deviceName || null;
         this.ip = ip;
-        this.mac = macAddress ? macAddress : 'Initialisation needed';
+        this.mac = macAddress || null;
         this.encryptionKey = encryptionKeyUsed ? encryptionKey : null;
         this.encryptionKeyUsed = encryptionKeyUsed ? encryptionKeyUsed : false;
     }

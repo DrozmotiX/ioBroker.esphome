@@ -37,6 +37,9 @@ const DEVICE_ID = '02E2E0000001'; // MAC 02:E2:E0:00:00:01 without colons
 const ENCRYPTION_KEY = '4lNKgD7rXHge2t304JyBOw4qVOF4rY8dphuqyHuDnu4=';
 
 const DEVICE_PREFIX = `${NAMESPACE}.${DEVICE_ID}`;
+const PLACEHOLDER_STATES = ['_online', '_connectionState', '_connectionStatus'].map(
+    state => `${NAMESPACE}.Initialisation needed.info.${state}`,
+);
 const ONLINE_STATE = `${DEVICE_PREFIX}.info._online`;
 const CONNECTION_STATE = `${NAMESPACE}.info.connection`;
 const CONNECTED_DEVICES_STATE = `${NAMESPACE}.info.connectedDevices`;
@@ -309,6 +312,11 @@ exports.runTests = function (suite) {
                 expect(deviceObj.native.encryptionKeyUsed).to.equal(true);
                 // The key is stored encrypted, never in plain text
                 expect(deviceObj.native.encryptionKey).to.be.a('string').and.not.equal(ENCRYPTION_KEY);
+                const online = await harness.objects.getObjectAsync(ONLINE_STATE);
+                expect(online.common.role).to.equal('indicator.reachable');
+                for (const id of PLACEHOLDER_STATES) {
+                    expect(await harness.objects.getObjectAsync(id), id).to.be.null;
+                }
 
                 await waitForAckedState(
                     harness,
@@ -391,6 +399,15 @@ exports.runTests = function (suite) {
 
                 await writeCommand(harness, id, false);
                 await waitForAckedState(harness, id, val => val === false, 'to be confirmed false');
+            });
+
+            it('acknowledges a Switch write matching its last reported value', async () => {
+                const entity = await findEntity(harness, 'Switch', 'E2E Switch');
+                const id = `${entity}.state`;
+                await waitForAckedState(harness, id, val => val === false, 'to start false');
+
+                await writeCommand(harness, id, false);
+                await waitForAckedState(harness, id, val => val === false, 'to acknowledge the unchanged write', 5000);
             });
 
             it('sets a Number', async () => {
@@ -497,6 +514,11 @@ exports.runTests = function (suite) {
                 await waitForAckedState(harness, CONNECTION_STATE, val => val === true, 'to stay true', 10000);
 
                 const entity = await findEntity(harness, 'Switch', 'E2E Switch');
+                const id = `${entity}.state`;
+                await writeCommand(harness, id, false);
+                await delay(500);
+                expect(await harness.states.getStateAsync(id)).to.include({ val: false, ack: false });
+
                 const restartedAt = Date.now();
                 await device.start();
                 await waitForAckedState(harness, ONLINE_STATE, val => val === true, 'to be true again', 60000);
@@ -544,6 +566,13 @@ exports.runTests = function (suite) {
                     encryptionKeyUsed: true,
                 },
             });
+            for (const id of PLACEHOLDER_STATES) {
+                await harness.objects.setObjectAsync(id, {
+                    type: 'state',
+                    common: { name: 'Stale connection state', type: 'mixed', role: 'state', read: true, write: false },
+                    native: {},
+                });
+            }
 
             await harness.changeAdapterConfig('esphome', {
                 native: {
@@ -582,6 +611,9 @@ exports.runTests = function (suite) {
             this.timeout(90000);
 
             await waitForAckedState(harness, ONLINE_STATE, val => val === true, 'to be true', 60000);
+            for (const id of PLACEHOLDER_STATES) {
+                expect(await harness.objects.getObjectAsync(id), id).to.be.null;
+            }
 
             const response = await sendToAdapter(harness, 'dm:loadDevices', {});
             const entry = response.add.find(item => item.id === DEVICE_HOST);
