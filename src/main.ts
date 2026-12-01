@@ -23,6 +23,8 @@ import {
     connectionStateValue,
     isDeviceOnline,
 } from './lib/connectionState';
+import { BleForwarder, bleTargetInstance } from './lib/bleForwarder';
+import { BleGattBridge } from './lib/bleGattBridge';
 import Dashboard from './lib/dashboard';
 import { discoveryOptions } from './lib/discoveryOptions';
 import EsphomeDeviceManagement, {
@@ -111,6 +113,10 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
     declare private yamlFileManager: YamlFileManager;
     declare private dashboard: Dashboard;
     declare private deviceManagement: EsphomeDeviceManagement;
+    /** Forwards the advertisements of Bluetooth proxies to ioBroker.ble, see src/lib/bleForwarder.ts */
+    declare private bleForwarder: BleForwarder;
+    /** Connections to BLE devices through Bluetooth proxies for ioBroker.ble, see src/lib/bleGattBridge.ts */
+    declare private bleGattBridge: BleGattBridge;
     /** Last value written to info.connectedDevices, see updateConnectionState() */
     declare private connectedDevicesList: string | undefined;
 
@@ -136,6 +142,10 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
 
         // Initialize ESPHome Dashboard handling
         this.dashboard = new Dashboard(this);
+
+        // Disabled until the settings are known, see onReady()
+        this.bleForwarder = new BleForwarder(this, null);
+        this.bleGattBridge = new BleGattBridge(this, this.bleForwarder);
     }
 
     /**
@@ -145,6 +155,13 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
         // Integration with the ioBroker device manager, handles all "dm:" messages itself.
         // Created here as it accesses the objects database right away.
         this.deviceManagement = new EsphomeDeviceManagement(this);
+
+        // Forwarding of BLE advertisements to ioBroker.ble, has to exist before the first device connects
+        this.bleForwarder = new BleForwarder(this, bleTargetInstance(this.config.bleForwardInstance));
+        this.bleGattBridge = new BleGattBridge(this, this.bleForwarder);
+        if (this.bleForwarder.enabled) {
+            this.log.info(`BLE advertisements of Bluetooth proxies are forwarded to ${this.bleForwarder.target}`);
+        }
 
         await this.initConnectionStates();
         try {
@@ -404,6 +421,9 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
             // interval setting until clientDetails[host].client.disconnect() is called
             clientDetails[host].client = new Client(clientSettings);
 
+            // Listen for the BLE advertisements a Bluetooth proxy receives (if they are forwarded)
+            this.bleForwarder.attach(host, clientDetails[host].client);
+
             // Connection listener
             clientDetails[host].client.on('connected', async () => {
                 try {
@@ -426,6 +446,8 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
 
             clientDetails[host].client.on('disconnected', async () => {
                 try {
+                    this.bleForwarder.disconnected(host);
+                    this.bleGattBridge.disconnected(host);
                     if (clientDetails[host].deviceName != null) {
                         delete this.deviceStateRelation[clientDetails[host].deviceName];
                         delete clientDetails[host].deviceInfo;
@@ -473,6 +495,10 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                 clientDetails[host].connectStatus = 'initialized';
 
                 await this.updateConnectionStatus(host, true, false, 'initialized', false);
+
+                // A Bluetooth proxy is asked for its advertisements with every new connection
+                this.bleForwarder.initialized(host, clientDetails[host].deviceInfo);
+                this.bleGattBridge.initialized(host, clientDetails[host].deviceInfo);
 
                 // Start timer to clean up unneeded objects
                 if (resetTimers[host]) {
@@ -1506,6 +1532,10 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
      */
     onUnload(callback: () => void): void {
         try {
+            // While the devices are still connected, so they can be told to stop sending advertisements
+            this.bleGattBridge.stop();
+            this.bleForwarder.stop();
+
             // this.log.debug(JSON.stringify(clientDetails));
 
             // Set all online states to false
@@ -1558,6 +1588,11 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
      * @param obj - The message object
      */
     async onMessage(obj: ioBroker.Message): Promise<void> {
+        if (obj.command?.startsWith('gatt:')) {
+            // Commands of ioBroker.ble for connections to BLE devices (src/lib/bleGattBridge.ts)
+            await this.bleGattBridge.handleMessage(obj);
+            return;
+        }
         if (obj.command?.startsWith('dm:')) {
             // Handled by the device manager integration (src/lib/deviceManagement.ts)
             return;
@@ -1720,6 +1755,7 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
 
         // Clean memory data
         delete clientDetails[ip];
+        this.bleForwarder.detach(ip);
         await this.updateConnectionState();
 
         return { result: 'OK - Device successfully removed' };
@@ -1756,6 +1792,10 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
      * @param state - The new state value
      */
     async onStateChange(id: string, state: ioBroker.State | null | undefined): Promise<void> {
+        // The state alive of ioBroker.ble, see src/lib/bleGattBridge.ts
+        if (this.bleGattBridge.handleStateChange(id, state)) {
+            return;
+        }
         try {
             if (state && state.ack === false) {
                 const device = id.split('.');
