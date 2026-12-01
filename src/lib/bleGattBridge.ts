@@ -15,9 +15,6 @@ export const GATEWAY_PROTOCOL = 'ble-gateway/1';
 /** Bit of bluetoothProxyFeatureFlags: the proxy can connect to BLE devices (bluetooth_proxy: active: true) */
 const FEATURE_ACTIVE_CONNECTIONS = 1 << 1;
 
-/** Client Characteristic Configuration Descriptor, switches notifications and indications on */
-const CCCD_UUID = '00002902-0000-1000-8000-00805f9b34fb';
-
 /** 16 and 32 bit UUIDs are short forms of xxxxxxxx-0000-1000-8000-00805f9b34fb */
 const BASE_UUID_SUFFIX = '-0000-1000-8000-00805f9b34fb';
 
@@ -151,8 +148,6 @@ interface RawService extends RawDescriptor {
 interface BleConnection {
     /** MAC address in lowercase with colons */
     mac: string;
-    /** The services, once fetched */
-    services?: GattServiceInfo[];
     /** Requests waiting for the proxy: called when the connection ends */
     pending: Set<(error: GatewayError) => void>;
 }
@@ -685,20 +680,26 @@ export class BleGattBridge {
             sequence: [],
             readAfter: false,
         };
-        if (['gatt:read', 'gatt:write', 'gatt:subscribe', 'gatt:writeSequence'].includes(obj.command)) {
+        if (
+            ['gatt:read', 'gatt:write', 'gatt:writeDescriptor', 'gatt:subscribe', 'gatt:writeSequence'].includes(
+                obj.command,
+            )
+        ) {
             if (typeof handle !== 'number' || !Number.isInteger(handle) || handle < 0) {
                 throw invalid('"handle" must be a whole number from 0');
             }
             command.handle = handle;
         }
-        if (obj.command === 'gatt:write') {
+        if (obj.command === 'gatt:write' || obj.command === 'gatt:writeDescriptor') {
             if (typeof data !== 'string' || !BASE64_REGEX.test(data)) {
                 throw invalid('"data" must be base64 encoded');
             }
+            command.data = Buffer.from(data, 'base64');
+        }
+        if (obj.command === 'gatt:write') {
             if (typeof withResponse !== 'boolean') {
                 throw invalid('"withResponse" must be true or false');
             }
-            command.data = Buffer.from(data, 'base64');
             command.withResponse = withResponse;
         }
         if (obj.command === 'gatt:writeSequence') {
@@ -774,6 +775,8 @@ export class BleGattBridge {
                 return this.read(proxy, command, connection);
             case 'gatt:write':
                 return this.write(proxy, command, connection);
+            case 'gatt:writeDescriptor':
+                return this.writeDescriptor(proxy, command, connection);
             case 'gatt:subscribe':
                 return this.subscribe(proxy, command, connection);
             case 'gatt:writeSequence':
@@ -914,8 +917,7 @@ export class BleGattBridge {
         } finally {
             proxy.client.connection.off('message.BluetoothGATTGetServicesResponse', collect);
         }
-        connection.services = toServiceInfo(collected);
-        return connection.services;
+        return toServiceInfo(collected);
     }
 
     /**
@@ -1017,7 +1019,32 @@ export class BleGattBridge {
     }
 
     /**
-     * Switches notifications (or indications) on, including the CCCD descriptor
+     * Writes a descriptor and waits for the confirmation of the proxy
+     *
+     * @param proxy - The proxy
+     * @param command - The command
+     * @param connection - The connection
+     */
+    private async writeDescriptor(
+        proxy: ProxyState,
+        command: GattCommand,
+        connection: BleConnection,
+    ): Promise<Record<string, never>> {
+        await this.request(
+            proxy.client,
+            new pb.BluetoothGATTWriteDescriptorRequest([command.address, command.handle, new Uint8Array(command.data)]),
+            'BluetoothGATTWriteResponse',
+            r => Number(r.address) === command.address && r.handle === command.handle,
+            error => error.address === command.address && error.handle === command.handle,
+            TIMEOUTS_MS.write,
+            connection,
+        );
+        return {};
+    }
+
+    /**
+     * Lets the proxy pass the notifications (or indications) of a characteristic on. The CCCD of the device is
+     * switched on by ioBroker.ble with gatt:writeDescriptor.
      *
      * @param proxy - The proxy
      * @param command - The command
@@ -1028,7 +1055,6 @@ export class BleGattBridge {
         command: GattCommand,
         connection: BleConnection,
     ): Promise<Record<string, never>> {
-        const services = connection.services ?? (await this.getServices(proxy, command, connection));
         await this.request(
             proxy.client,
             new pb.BluetoothGATTNotifyRequest([command.address, command.handle, true]),
@@ -1038,20 +1064,6 @@ export class BleGattBridge {
             TIMEOUTS_MS.notify,
             connection,
         );
-
-        // With V3 connections the client writes the CCCD itself (bleak-esphome, start_notify). Not checked on hardware.
-        const characteristic = services.flatMap(s => s.characteristics).find(c => c.handle === command.handle);
-        const cccd = characteristic?.descriptors.find(d => d.uuid === CCCD_UUID);
-        if (characteristic && cccd) {
-            const value = characteristic.properties & 0x10 ? [1, 0] : [2, 0];
-            try {
-                proxy.client.connection.sendMessage(
-                    new pb.BluetoothGATTWriteDescriptorRequest([command.address, cccd.handle, new Uint8Array(value)]),
-                );
-            } catch (error) {
-                throw new GatewayError('NOT_CONNECTED', `Could not reach the Bluetooth proxy: ${String(error)}`);
-            }
-        }
         return {};
     }
 }

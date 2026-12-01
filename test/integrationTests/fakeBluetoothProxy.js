@@ -271,6 +271,11 @@ class FakeBluetoothProxy {
             const hex = Buffer.from(request.getData_asU8()).toString('hex');
             this.gattLog.push(`writeDescriptor ${handle} ${hex}`);
             this.descriptorWrites.push({ address, handle, hex });
+            // ESPHome confirms descriptor writes like characteristic writes
+            const response = new pb.BluetoothGATTWriteResponse();
+            response.setAddress(address);
+            response.setHandle(handle);
+            this.send(socket, response);
         } else {
             return false;
         }

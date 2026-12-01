@@ -613,63 +613,58 @@ describe('lib/bleGattBridge => BleGattBridge', () => {
         });
     });
 
-    /**
-     * Answers gatt:getServices with one characteristic at handle 32
-     *
-     * @param properties - Properties of the characteristic
-     * @param withCccd - Whether the characteristic has a CCCD descriptor
-     */
-    async function subscribeWith(properties: number, withCccd: boolean): Promise<any> {
+    it('lets the proxy pass notifications on without writing the CCCD', async () => {
         await connect();
         client.sent.length = 0;
         const answer = command('gatt:subscribe', { gatewayId: 'proxy-og', address: DEVICE, handle: 32 });
-        client.receive('BluetoothGATTGetServicesResponse', m => {
-            m.setAddress(DEVICE_ADDRESS);
-            const service = new pb.BluetoothGATTService();
-            service.setShortUuid(0x1f10);
-            service.setHandle(30);
-            const characteristic = new pb.BluetoothGATTCharacteristic();
-            characteristic.setShortUuid(0x1f1f);
-            characteristic.setHandle(32);
-            characteristic.setProperties(properties);
-            if (withCccd) {
-                const descriptor = new pb.BluetoothGATTDescriptor();
-                descriptor.setShortUuid(0x2902);
-                descriptor.setHandle(33);
-                characteristic.addDescriptors(descriptor);
-            }
-            service.addCharacteristics(characteristic);
-            m.addServices(service);
-        });
-        client.receive('BluetoothGATTGetServicesDoneResponse', m => m.setAddress(DEVICE_ADDRESS));
         await tick();
         client.receive('BluetoothGATTNotifyResponse', m => {
             m.setAddress(DEVICE_ADDRESS);
             m.setHandle(32);
         });
-        return answer;
-    }
-
-    it('switches notifications on and writes the CCCD descriptor', async () => {
-        expect(await subscribeWith(0x1a, true)).to.deep.equal({ error: null, result: {} });
+        expect(await answer).to.deep.equal({ error: null, result: {} });
         expect(client.sentOf('BluetoothGATTNotifyRequest')).to.deep.equal([
             { address: DEVICE_ADDRESS, handle: 32, enable: true },
         ]);
+        // ioBroker.ble2 switches the CCCD on with gatt:writeDescriptor
+        expect(client.sentOf('BluetoothGATTWriteDescriptorRequest')).to.deep.equal([]);
+        expect(client.sentOf('BluetoothGATTGetServicesRequest')).to.deep.equal([]);
+    });
+
+    it('writes a descriptor and answers once the proxy confirmed it', async () => {
+        await connect();
+        client.sent.length = 0;
+        let answered = false;
+        const answer = command('gatt:writeDescriptor', {
+            gatewayId: 'proxy-og',
+            address: DEVICE,
+            handle: 33,
+            data: 'AQA=',
+        }).then((result: unknown) => {
+            answered = true;
+            return result;
+        });
+        await tick();
         expect(client.sentOf('BluetoothGATTWriteDescriptorRequest')).to.deep.equal([
             { address: DEVICE_ADDRESS, handle: 33, data: 'AQA=' },
         ]);
+        expect(answered).to.equal(false);
+        client.receive('BluetoothGATTWriteResponse', m => {
+            m.setAddress(DEVICE_ADDRESS);
+            m.setHandle(33);
+        });
+        expect(await answer).to.deep.equal({ error: null, result: {} });
     });
 
-    it('switches indications on for a characteristic without notify', async () => {
-        await subscribeWith(0x22, true);
-        expect(client.sentOf('BluetoothGATTWriteDescriptorRequest')).to.deep.equal([
-            { address: DEVICE_ADDRESS, handle: 33, data: 'AgA=' },
-        ]);
-    });
-
-    it('writes no descriptor when the characteristic has none', async () => {
-        expect(await subscribeWith(0x1a, false)).to.deep.equal({ error: null, result: {} });
-        expect(client.sentOf('BluetoothGATTWriteDescriptorRequest')).to.deep.equal([]);
+    it('rejects gatt:writeDescriptor without base64 data', async () => {
+        await connect();
+        const answer = await command('gatt:writeDescriptor', {
+            gatewayId: 'proxy-og',
+            address: DEVICE,
+            handle: 33,
+            data: '%%%',
+        });
+        expect(answer.error?.code).to.equal('INVALID_PAYLOAD');
     });
 
     it('passes notifications of connected devices on', async () => {

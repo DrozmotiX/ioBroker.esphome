@@ -183,7 +183,7 @@ repository (`SimonFischer04/ioBroker.ble`), part C is this adapter.
   (`SubscribeBluetoothConnectionsFreeRequest`).
   The answer carries the `epoch` (start time) of ioBroker.ble: a new epoch, `gatt:connect` with a new epoch or
   `system.adapter.<target>.alive` = false close all connections ioBroker.ble opened.
-- It answers `gatt:connect|disconnect|getServices|read|write|subscribe` (only from the target instance, else
+- It answers `gatt:connect|disconnect|getServices|read|write|writeDescriptor|subscribe` (only from the target instance, else
   `INVALID_PAYLOAD`) with `{ error: null, result }` or `{ error: { code, message } }`, and sends
   `gateway:connectionState` (connection ended without being asked) and `gateway:notification` without callback.
 - **The GATT methods of the client library must not be used**: they match answers by message type only, not by
@@ -198,9 +198,10 @@ repository (`SimonFischer04/ioBroker.ble`), part C is this adapter.
   `features: ['writeSequence']` for proxies that can connect. Writes with response wait for each confirmation, writes
   without response go out directly; `WRITE_SEQUENCE_GAP_MS` (0) adds a pause between them if real hardware needs it.
   The first failed write ends the sequence, the message says after how many writes.
-- **Not verified on hardware**: with V3 connections the client writes the CCCD (`00002902-…`) itself after
-  `BluetoothGATTNotifyRequest` (`[1, 0]` for notify, `[2, 0]` for indicate), as `bleak-esphome` does. Check with a
-  real ESP32 before relying on it.
+- `gatt:subscribe` only sends `BluetoothGATTNotifyRequest`, so the proxy passes the notifications on. With V3
+  connections the client must also write the CCCD (`00002902-…`), as `bleak-esphome` does: ioBroker.ble2 does that
+  itself with `gatt:writeDescriptor` (`BluetoothGATTWriteDescriptorRequest`, confirmed by `BluetoothGATTWriteResponse`).
+  This adapter has no Bluetooth knowledge of its own. **Not verified on hardware.**
 - Tests: `src/lib/bleGattBridge.test.ts` (fake connection, answers built with the `pb` classes).
   `test/integrationTests/ble_gatt_tests.js` plays ble.0 against `fakeBluetoothProxy.js`, which answers the GATT
   requests (one pvvx-like service 0x1f10 / characteristic 0x1f1f, 3 slots). Its services response is encoded by hand:

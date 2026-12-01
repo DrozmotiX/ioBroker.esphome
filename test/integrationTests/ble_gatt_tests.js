@@ -382,8 +382,14 @@ exports.runTests = function (suite) {
             const answer = await ble.request('gatt:subscribe', { address: DEVICE_MAC, handle: 32 });
 
             expect(answer).to.deep.equal({ error: null, result: {} });
-            // Notify (0x10) is set: the CCCD gets 01 00
-            await waitFor(() => proxy.descriptorWrites.length > 0, 'the CCCD write');
+            // The CCCD is written by ioBroker.ble2 with gatt:writeDescriptor, not by this adapter
+            expect(proxy.descriptorWrites).to.deep.equal([]);
+            const cccd = await ble.request('gatt:writeDescriptor', {
+                address: DEVICE_MAC,
+                handle: 33,
+                data: base64('0100'),
+            });
+            expect(cccd).to.deep.equal({ error: null, result: {} });
             expect(proxy.descriptorWrites).to.deep.equal([{ address: DEVICE_ADDRESS, handle: 33, hex: '0100' }]);
 
             proxy.notify(DEVICE_ADDRESS, 32, '33a10b');
