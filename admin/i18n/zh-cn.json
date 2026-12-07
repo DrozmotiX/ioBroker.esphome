@@ -36,7 +36,7 @@
     "hlpPillowVersion": "选择要使用的 Pillow 版本",
     "hlpPingAttempts": "在设备被视为离线之前连续失败的 Ping 次数（默认：1）",
     "hlpPingInterval": "对已连接设备执行 Ping 以检查其是否仍在线的频率（默认：5）",
-    "hlpReconnectInterval": "在重试连接离线设备之前等待的时间（默认：5）",
+    "hlpReconnectInterval": "在重试连接离线设备之前等待的时间（默认：30）",
     "hlpResetPythonEnv": "删除集成的 ESPHome Dashboard 的 Python 环境。下次启动适配器时会重新安装。如果仪表板因安装损坏而无法启动，请使用此功能。",
     "hlpSelectYamlFile": "“在编辑器中打开”会将文件加载到下方的上传字段中，以便修改后重新上传",
     "hlpUseDockerIntegration": "在官方 ESPHome Docker 容器中运行 ESPHome 仪表板，而不是 Python 环境。需要在 ioBroker 主机上安装 Docker。测试版，欢迎反馈。",

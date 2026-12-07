@@ -139,6 +139,10 @@
     },
     "extIcon": "https://raw.githubusercontent.com/DrozmotiX/ioBroker.esphome/main/admin/esphome.png",
     "readme": "https://github.com/DrozmotiX/ioBroker.esphome/blob/main/README.md",
+    "docs": {
+      "en": "docs/en/README.md",
+      "de": "docs/de/README.md"
+    },
     "loglevel": "info",
     "mode": "daemon",
     "type": "hardware",

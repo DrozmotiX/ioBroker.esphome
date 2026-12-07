@@ -169,11 +169,12 @@ Your device configurations (YAML files) are **not** affected, they are stored in
 
 If the downloaded Python itself is broken (rare, e.g. an interrupted download), stop the adapter and delete the whole autopy cache directory listed above by hand.
 
-<!--
-## [Documentation](https://DrozmotiX.github.io/languages/en/Adapter/ESPHome/)
+## Documentation
 
-All our adapter documentation can be found at [The DrozmotiX Docu Page](https://DrozmotiX.github.io/languages/en/Adapter/ESPHome/)
--->
+The user documentation answers the questions asked in the forum and in the issues: getting started, guides, reference, troubleshooting.
+
+- [English documentation](docs/en/README.md)
+- [Deutsche Dokumentation](docs/de/README.md)
 
 ## Prerequisites
 
@@ -526,6 +527,13 @@ If you like my work, please consider a personal donation
     ### __WORK IN PROGRESS__
     * (DutchmanNL)
 -->
+### __WORK IN PROGRESS__
+
+- (@DutchmanNL) **FIXED**: A wrong API password is logged once per outage instead of on every reconnect attempt (#586)
+- (@DutchmanNL) **FIXED**: When the ESPHome Dashboard cannot create its configuration directory, the error is logged with its cause and, for a permission error, the hint to run `iobroker fix` (#585)
+- (@DutchmanNL) **FIXED**: The reconnect interval has one default of 30 seconds: the admin field, its help text and an empty field now match what new installations get (#579)
+- (@DutchmanNL) **DOCS**: The user documentation (English and German) is linked from the README and the adapter information, and the log and dashboard pages describe the fixes above
+
 ### 2.0.0-beta.3 (2026-12-03)
 
 - (@SimonFischer04) fix #566. ignore unknown message types from the ESPHome API library, log them as warning instead of raw errors. This prevents the adapter from logging two errors for a single unknown message type, which was confusing and cluttered the logs. The warning includes the message type and a note that it is ignored. This change improves the clarity of the logs and helps users identify issues with their ESPHome devices without being overwhelmed by raw error messages.

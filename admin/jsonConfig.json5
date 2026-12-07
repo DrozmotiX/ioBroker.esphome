@@ -212,7 +212,7 @@
 							"md": 4,
 							"lg": 3,
 							"xl": 3,
-							"default": 5,
+							"default": 30,
 							"label": "lblReconnectInterval",
 							"help": "hlpReconnectInterval"
 						},

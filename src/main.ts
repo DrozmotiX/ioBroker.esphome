@@ -371,7 +371,7 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
             // Connection behavior, configurable via adapter settings.
             // Intervals are stored in seconds in the config and converted to milliseconds here.
             // Sanitize to sensible minimums to avoid hammering devices with a 0s interval.
-            const reconnectInterval = Math.max(1, Number(this.config.reconnectInterval) || 5) * 1000;
+            const reconnectInterval = Math.max(1, Number(this.config.reconnectInterval) || 30) * 1000;
             const pingInterval = Math.max(1, Number(this.config.pingInterval) || 5) * 1000;
             const pingAttempts = Math.max(1, Number(this.config.pingAttempts) || 1);
 
@@ -878,7 +878,7 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                     } else if (error.message.includes('Invalid password')) {
                         optimisedError = 'Device %s rejected the API password';
                         errorArgs = [host];
-                        if (!clientDetails.connectionError) {
+                        if (!clientDetails[host].connectionError) {
                             this.log.error(format(optimisedError, ...errorArgs));
                             await this.updateConnectionStatus(host, false, false, 'API password incorrect', true);
                         }
