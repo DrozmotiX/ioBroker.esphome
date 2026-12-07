@@ -878,7 +878,7 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                     } else if (error.message.includes('Invalid password')) {
                         optimisedError = 'Device %s rejected the API password';
                         errorArgs = [host];
-                        if (!clientDetails.connectionError) {
+                        if (!clientDetails[host].connectionError) {
                             this.log.error(format(optimisedError, ...errorArgs));
                             await this.updateConnectionStatus(host, false, false, 'API password incorrect', true);
                         }
