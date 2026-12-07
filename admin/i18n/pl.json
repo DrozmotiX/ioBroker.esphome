@@ -36,7 +36,7 @@
     "hlpPillowVersion": "Wybierz, która wersja Pillow ma być używana",
     "hlpPingAttempts": "Liczba kolejnych nieudanych pingów, zanim urządzenie zostanie uznane za offline (domyślnie: 1)",
     "hlpPingInterval": "Jak często połączone urządzenie jest pingowane, aby sprawdzić, czy nadal jest online (domyślnie: 5)",
-    "hlpReconnectInterval": "Czas oczekiwania przed ponowną próbą połączenia z urządzeniem offline (domyślnie: 5)",
+    "hlpReconnectInterval": "Czas oczekiwania przed ponowną próbą połączenia z urządzeniem offline (domyślnie: 30)",
     "hlpResetPythonEnv": "Usuwa środowisko Python zintegrowanego ESPHome Dashboard. Zostanie ono ponownie zainstalowane przy następnym uruchomieniu adaptera. Użyj, jeśli dashboard nie uruchamia się z powodu uszkodzonej instalacji.",
     "hlpSelectYamlFile": "„Otwórz w edytorze” wczytuje plik do pól przesyłania poniżej, aby można go było zmienić i ponownie przesłać",
     "hlpUseDockerIntegration": "Uruchamiaj panel ESPHome w oficjalnym kontenerze Docker ESPHome zamiast w środowisku Python. Wymaga Dockera na hoście ioBroker. Beta, opinie mile widziane.",

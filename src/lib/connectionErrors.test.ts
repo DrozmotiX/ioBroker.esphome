@@ -20,7 +20,7 @@ describe('adapter: connection errors are logged once per outage', () => {
     let errors: string[] = [];
     let clients: FakeClient[] = [];
 
-    /** Stands in for the Client of @2colors/esphome-native-api: no network, errors are emitted by the test */
+    /** Stands in for the library Client: no network, errors are emitted by the test */
     class FakeClient extends EventEmitter {
         public connection = new EventEmitter();
 
