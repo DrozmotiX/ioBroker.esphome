@@ -1,6 +1,6 @@
 import DockerPlugin, { DockerManagerOfOwnContainers } from '@iobroker/plugin-docker';
 import { expect } from 'chai';
-import { readFileSync } from 'node:fs';
+import { promises as fsPromises, readFileSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
@@ -10,6 +10,7 @@ import Dashboard, {
     DEFAULT_PYTHON_VERSION,
     type DashboardAdapter,
     dashboardCredentials,
+    ensureConfigDirectory,
     ownContainerName,
     pythonVersion,
 } from './dashboard';
@@ -912,5 +913,61 @@ describe('pythonVersion', () => {
         for (const version of ['', '   ', 'latest', '3.12; rm -rf /', '>=3.11']) {
             expect(pythonVersion({ PythonVersion: version })).to.equal(DEFAULT_PYTHON_VERSION);
         }
+    });
+});
+
+describe('ensureConfigDirectory', () => {
+    let dir: string;
+    let lines: { level: string; message: string }[];
+    const log = {
+        debug: (message: string): void => void lines.push({ level: 'debug', message }),
+        error: (message: string): void => void lines.push({ level: 'error', message }),
+    };
+
+    beforeEach(async () => {
+        dir = await mkdtemp(path.join(tmpdir(), 'esphome-configdir-'));
+        lines = [];
+    });
+
+    afterEach(async () => {
+        await rm(dir, { recursive: true, force: true });
+    });
+
+    it('creates the directory, also with missing parents', async () => {
+        const target = path.join(dir, 'esphome.0', 'config');
+
+        expect(await ensureConfigDirectory(target, log)).to.be.true;
+        expect((await stat(target)).isDirectory()).to.be.true;
+        expect(lines.filter(line => line.level === 'error')).to.deep.equal([]);
+    });
+
+    it('accepts an existing directory without an error', async () => {
+        expect(await ensureConfigDirectory(dir, log)).to.be.true;
+        expect(lines.filter(line => line.level === 'error')).to.deep.equal([]);
+    });
+
+    it('logs an error with the code when the directory cannot be created', async () => {
+        const file = path.join(dir, 'file');
+        writeFileSync(file, '');
+
+        expect(await ensureConfigDirectory(path.join(file, 'config'), log)).to.be.false;
+        const errors = lines.filter(line => line.level === 'error');
+        expect(errors).to.have.length(1);
+        expect(errors[0].message).to.include('ENOTDIR');
+        expect(errors[0].message).not.to.include('iobroker fix');
+    });
+
+    it('asks for "iobroker fix" on a permission error', async () => {
+        const original = fsPromises.mkdir;
+        fsPromises.mkdir = (() =>
+            Promise.reject(Object.assign(new Error('permission denied'), { code: 'EACCES' }))) as typeof original;
+        try {
+            expect(await ensureConfigDirectory(path.join(dir, 'config'), log)).to.be.false;
+        } finally {
+            fsPromises.mkdir = original;
+        }
+        const errors = lines.filter(line => line.level === 'error');
+        expect(errors).to.have.length(1);
+        expect(errors[0].message).to.include('EACCES').and.to.include('iobroker fix');
     });
 });

@@ -173,6 +173,37 @@ export function pythonVersion(config: Pick<ioBroker.AdapterConfig, 'PythonVersio
     return /^[~^]?\d+(\.(\d+|x|\*)){0,2}$/.test(configured) ? configured : DEFAULT_PYTHON_VERSION;
 }
 
+/**
+ * Create the directory the dashboard keeps its YAML files in (#585).
+ *
+ * An existing directory is fine. Any other error is logged with its code; a permission error usually means the
+ * files belong to another user, which `iobroker fix` repairs.
+ *
+ * @param dir - configuration directory of the dashboard
+ * @param log - logger of the dashboard, the lines also land in the start log
+ * @returns true when the directory exists afterwards
+ */
+export async function ensureConfigDirectory(
+    dir: string,
+    log: Pick<ioBroker.Logger, 'debug' | 'error'>,
+): Promise<boolean> {
+    try {
+        await fs.promises.mkdir(dir, { recursive: true });
+        log.debug(`ESPHome Dashboard configuration directory ${dir} is ready`);
+        return true;
+    } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        const hint =
+            code === 'EACCES' || code === 'EPERM'
+                ? ', the ioBroker user has no write permission there. Please run "iobroker fix"'
+                : '';
+        log.error(
+            `ESPHome Dashboard cannot create its configuration directory ${dir} (${code ?? String(error)})${hint}`,
+        );
+        return false;
+    }
+}
+
 // Interval and per-request timeout of the check whether the started dashboard answers. Checked more often
 // until it answers: the dashboard tab of admin waits for it.
 const readyCheckIntervalMs = 60000;
@@ -594,20 +625,8 @@ class Dashboard {
                     // Define directory to store configuration files
                     const configDir = this.getConfigDirectory();
 
-                    try {
-                        fs.mkdir(configDir, err => {
-                            if (err) {
-                                return console.log(`ESPHome directory exists`);
-                            }
-                            console.log(`ESPHome directory created`);
-                        });
-                        // );
-                    } catch (error) {
-                        // Directory has issues reading/writing data, iob fix should be executed
-                        this.log.warn(
-                            `ESPHome DDashboard is unable to access directory to store YAML configuration data, please run ioBroker fix: ${String(error)}`,
-                        );
-                    }
+                    // The dashboard is started anyway, its own output then names the files it cannot write
+                    await ensureConfigDirectory(configDir, this.log);
 
                     const port = String(this.adapter.config.ESPHomeDashboardPort);
                     // From ESPHome 2026.7.0 on `esphome dashboard` only exits with an error, ESPHome Device
