@@ -1581,7 +1581,12 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
 
                 // Front End message handler to load ESPHome Dashboard dropDown with all available versions
                 case 'getESPHomeDashboardVersion':
-                    this.sendTo(obj.from, obj.command, this.dashboard.getDashboardVersionDropDown(), obj.callback);
+                    this.sendTo(
+                        obj.from,
+                        obj.command,
+                        await this.dashboard.getDashboardVersionDropDown(),
+                        obj.callback,
+                    );
                     break;
 
                 // Dashboard tab of admin (admin/jsonTab.json5): URL of the dashboard shown in its iframe
@@ -1591,12 +1596,17 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
 
                 // Front End message handler to load Pillow version dropdown with available versions
                 case 'getPillowVersion':
-                    this.sendTo(obj.from, obj.command, this.dashboard.getPillowVersionDropDown(), obj.callback);
+                    this.sendTo(obj.from, obj.command, await this.dashboard.getPillowVersionDropDown(), obj.callback);
                     break;
 
                 // Front End message handler to load ESPHome Device Builder version dropdown with available versions
                 case 'getDeviceBuilderVersion':
-                    this.sendTo(obj.from, obj.command, this.dashboard.getDeviceBuilderVersionDropDown(), obj.callback);
+                    this.sendTo(
+                        obj.from,
+                        obj.command,
+                        await this.dashboard.getDeviceBuilderVersionDropDown(),
+                        obj.callback,
+                    );
                     break;
 
                 // Front End message handler to host IP-Address(es)
