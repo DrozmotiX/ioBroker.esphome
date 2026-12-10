@@ -9,6 +9,7 @@
     "Connecting to device...": "正在连接设备...",
     "Connection status": "连接状态",
     "Connection to device %s lost, the adapter reconnects automatically when the device is available": "与设备 %s 的连接已断开，设备可用时适配器会自动重新连接",
+    "Device %s sent unreadable API data. Check that the encryption settings match and the adapter supports the ESPHome version": "设备 %s 发送了无法读取的 API 数据。请检查加密设置是否一致，以及适配器是否支持该 ESPHome 版本",
     "Device %s sent a message (type %s) the adapter cannot read yet, the connection is closed. Its ESPHome version is probably newer than the adapter supports": "设备 %s 发送了适配器尚无法读取的消息（类型 %s），连接已关闭。其 ESPHome 版本可能比适配器支持的更新",
     "Delete device": "删除设备",
     "Delete this device? All its states will be removed.": "删除此设备？其所有状态都将被删除。",

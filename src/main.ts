@@ -403,10 +403,12 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
             // Start connection to a client, if connection fails process wil try to reconnect every "reconnection"
             // interval setting until clientDetails[host].client.disconnect() is called
             clientDetails[host].client = new Client(clientSettings);
+            let unreadableFrameLogged = false;
 
             // Connection listener
             clientDetails[host].client.on('connected', async () => {
                 try {
+                    unreadableFrameLogged = false;
                     await this.updateConnectionStatus(host, true, false, 'Connected', false);
 
                     this.log.info(`ESPHome client ${host} connected`);
@@ -917,6 +919,15 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                         if (!clientDetails[host].connectionError) {
                             await this.updateConnectionStatus(host, false, true, 'No Network', true);
                             this.log.warn(format(optimisedError, ...errorArgs));
+                        }
+                    } else if (/invalid wire type|deserializeBinary/i.test(error.message)) {
+                        optimisedError =
+                            'Device %s sent unreadable API data. Check that the encryption settings match and the adapter supports the ESPHome version';
+                        errorArgs = [host];
+                        if (!unreadableFrameLogged) {
+                            unreadableFrameLogged = true;
+                            this.log.warn(format(optimisedError, ...errorArgs));
+                            await this.updateConnectionStatus(host, false, false, 'Unreadable ESPHome API data', true);
                         }
                     } else if (error.message.includes('write after end')) {
                         // Ignore error
