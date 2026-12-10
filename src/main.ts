@@ -1517,6 +1517,7 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                         val: false,
                         ack: true,
                     });
+                    void this.setState(`${deviceName}.info.unreachable`, { val: true, ack: true });
                 }
 
                 if (discovery) {
@@ -2088,11 +2089,24 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                 });
 
                 // Set online state to false, will be set to true at successfully connected
-                await this.stateSetCreate(`${_devices.rows[currDevice].id}.info._online`, `Online state`, false);
+                await this.setDeviceReachability(_devices.rows[currDevice].id, false);
             }
         } catch (error) {
             this.errorHandler(`[resetOnlineStates]`, error);
         }
+    }
+
+    /**
+     * Publish both ioBroker reachability states from the same connection status.
+     *
+     * @param deviceId Device object ID, relative or absolute
+     * @param online Whether the device is connected
+     */
+    private async setDeviceReachability(deviceId: string, online: boolean): Promise<void> {
+        await Promise.all([
+            this.stateSetCreate(`${deviceId}.info._online`, 'Online state', online),
+            this.stateSetCreate(`${deviceId}.info.unreachable`, 'Device unreachable', !online),
+        ]);
     }
 
     async objectCleanup(ip: string): Promise<void> {
@@ -2215,11 +2229,7 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
             }
 
             // Update device connection indicator
-            await this.stateSetCreate(
-                `${deviceName}.info._online`,
-                `Online state`,
-                isDeviceOnline(clientDetails[host]),
-            );
+            await this.setDeviceReachability(deviceName, isDeviceOnline(clientDetails[host]));
             await this.updateConnectionState();
             // Write connection status to info channel
             await this.stateSetCreate(`${deviceName}.info._connectionStatus`, `Connection status`, connectionStatus);
