@@ -50,7 +50,7 @@
     "lblConnectDetails-Line-3": "De native API van ESPHome is gebaseerd op een aangepast TCP-protocol dat gebruik maakt van protocolbuffers. ",
     "lblConnectIobroker": "ioBroker communiceert rechtstreeks via Native API in plaats van MQTT om u de best mogelijke ervaring en ondersteuning te bieden met coderingssleutels (aanbevolen) in plaats van API/MQTT-wachtwoorden",
     "lblConnectionBehavior": "Verbindingsgedrag voor bekende apparaten",
-    "lblDashboardLink": "Om het ESPHome-dashboard op het ioBroker-beheertabblad weer te geven, is het vereist om de IP-Ares op te geven waarop de installatie wordt uitgevoerd",
+    "lblDashboardLink": "Voer hier alleen het IP-adres of de hostnaam van het dashboard in. Stel de poort apart in onder “Geavanceerd”. Als ioBroker.web of een andere reverse proxy het dashboard via HTTPS aanbiedt, voer dan de volledige https://-URL in bij “URL van ESPHome-dashboard” onder “Geavanceerd”.",
     "lblDeleteYamlButton": "Bestand verwijderen",
     "lblDeviceBuilderVersion": "ESPHome Device Builder-versie",
     "lblDevicesTable": "Alle huidige (bekende) apparaten en hun verbindingsstatus",
