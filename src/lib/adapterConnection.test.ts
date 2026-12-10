@@ -20,6 +20,8 @@ interface Recorded {
 
 /** The part of the adapter these tests call */
 interface ConnectionAdapter {
+    deviceDiscovery(): void;
+    errorHandler(context: string, error: unknown): void;
     initConnectionStates(): Promise<void>;
     updateConnectionState(): Promise<void>;
     onUnload(callback: () => void): void;
@@ -68,17 +70,36 @@ describe('io-package.json: instance objects', () => {
 
 describe('adapter: info.connection and info.connectedDevices', () => {
     const corePath = require.resolve('@iobroker/adapter-core');
+    const apiPath = require.resolve('@2colors/esphome-native-api');
     const mainPath = require.resolve('../main');
     let savedCore: NodeJS.Module | undefined;
+    let savedApi: NodeJS.Module | undefined;
     let createAdapter: (options: object) => ConnectionAdapter;
     let adapter: ConnectionAdapter;
     let recorded: Recorded[] = [];
+    let destroyed = 0;
+    let errors: string[] = [];
+
+    /** Discovery socket stand-in for the adapter unload test. */
+    class FakeDiscovery extends EventEmitter {
+        run(): void {}
+        destroy(): void {
+            destroyed++;
+        }
+    }
 
     /** Stands in for utils.Adapter: records object and state writes, no databases */
     class FakeAdapter extends EventEmitter {
-        public log = { debug(): void {}, info(): void {}, warn(): void {}, error(): void {} };
+        public log = {
+            debug(): void {},
+            info(): void {},
+            warn(): void {},
+            error(message: string): void {
+                errors.push(message);
+            },
+        };
         public namespace = 'esphome.0';
-        public config = {};
+        public config = { discoveryListeningAddress: '0.0.0.0', ignoredDevices: [] };
 
         public extendObjectAsync(
             id: string,
@@ -115,6 +136,13 @@ describe('adapter: info.connection and info.connectedDevices', () => {
 
     before(() => {
         savedCore = require.cache[corePath];
+        savedApi = require.cache[apiPath];
+        require.cache[apiPath] = {
+            id: apiPath,
+            filename: apiPath,
+            loaded: true,
+            exports: { Discovery: FakeDiscovery },
+        } as unknown as NodeJS.Module;
         require.cache[corePath] = {
             id: corePath,
             filename: corePath,
@@ -128,6 +156,11 @@ describe('adapter: info.connection and info.connectedDevices', () => {
 
     after(() => {
         delete require.cache[mainPath];
+        if (savedApi) {
+            require.cache[apiPath] = savedApi;
+        } else {
+            delete require.cache[apiPath];
+        }
         if (savedCore) {
             require.cache[corePath] = savedCore;
         } else {
@@ -137,7 +170,22 @@ describe('adapter: info.connection and info.connectedDevices', () => {
 
     beforeEach(() => {
         recorded = [];
+        destroyed = 0;
+        errors = [];
         adapter = createAdapter({});
+    });
+
+    it('closes discovery once on unload when there are no known devices', async () => {
+        adapter.deviceDiscovery();
+        await new Promise<void>(resolve => adapter.onUnload(resolve));
+        await new Promise<void>(resolve => adapter.onUnload(resolve));
+        expect(destroyed).to.equal(1);
+    });
+
+    it('logs exceptions at error level with context when Sentry is unavailable', () => {
+        adapter.errorHandler('[example]', new Error('test failure'));
+        expect(errors).to.have.length(1);
+        expect(errors[0]).to.include('[example]').and.to.include('test failure');
     });
 
     it('the start turns info.connection into a boolean again and sets it to true', async () => {

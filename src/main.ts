@@ -1379,27 +1379,20 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
      * @param error Caught value, anything can be thrown in JavaScript
      */
     errorHandler(codepart: string, error: unknown): void {
-        let errorMsg = error;
-        if (error instanceof Error && error.stack != null) {
-            errorMsg = error.stack;
+        this.log.error(`${codepart} ${String(error instanceof Error ? (error.stack ?? error.message) : error)}`);
+        if (disableSentry || !this.supportsFeature?.('PLUGINS')) {
+            return;
         }
+
         try {
-            if (!disableSentry) {
-                this.log.info(`[Error caught and send to Sentry, thank you collaborating!] error: ${String(errorMsg)}`);
-                if (this.supportsFeature && this.supportsFeature('PLUGINS')) {
-                    const sentryInstance = this.getPluginInstance('sentry');
-                    if (sentryInstance && typeof sentryInstance.getSentryObject === 'function') {
-                        const sentryObject = sentryInstance.getSentryObject();
-                        if (sentryObject) {
-                            sentryObject.captureException(errorMsg);
-                        }
-                    }
-                }
-            } else {
-                this.log.error(`Sentry disabled, error caught : ${String(errorMsg)}`);
+            const plugin = this.getPluginInstance('sentry');
+            const sentry = plugin?.getSentryObject?.();
+            if (sentry) {
+                sentry.captureException(error);
+                this.log.debug(`${codepart} Exception submitted to the Sentry plugin`);
             }
-        } catch (error) {
-            this.log.error(`Error in function sendSentry: ${String(error)}`);
+        } catch (reportingError) {
+            this.log.error(`Could not submit exception to Sentry: ${String(reportingError)}`);
         }
     }
 
@@ -1519,15 +1512,19 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                     });
                 }
 
-                if (discovery) {
-                    discovery.destroy();
-                }
-
                 try {
                     clientDetails[device].client!.disconnect();
                 } catch (e) {
                     this.log.debug(`[onUnload] ${JSON.stringify(e)}`);
                 }
+            }
+
+            const activeDiscovery = discovery;
+            discovery = undefined;
+            try {
+                activeDiscovery?.destroy();
+            } catch (error) {
+                this.errorHandler('[onUnload: discovery]', error);
             }
 
             // Ensure all possible running timers are cleared
