@@ -589,10 +589,26 @@
 							"label": "URL of ESPHome Dashboard",
 							onChange: {
 								"alsoDependsOn": ["ESPHomeDashboardIP", "ESPHomeDashboardPort"],
-								// Same as buildDashboardUrl() in src/lib/dashboardApi.ts: an IPv6 address needs brackets in the URL
-								"calculateFunc": "`http://${String(data.ESPHomeDashboardIP).includes(':') && !String(data.ESPHomeDashboardIP).startsWith('[') ? `[${data.ESPHomeDashboardIP}]` : data.ESPHomeDashboardIP}:${data.ESPHomeDashboardPort}`",
+								// Track the last automatic URL so edits to the address or port preserve a custom URL.
+								"calculateFunc": "const stored = originalData || {};\n\
+									const oldAddress = String(stored.ESPHomeDashboardIP || '');\n\
+									const oldHost = oldAddress.includes(':') && !oldAddress.startsWith('[') ? '[' + oldAddress + ']' : oldAddress;\n\
+									const previous = data.ESPHomeDashboardCalculatedUrl || (oldHost ? 'http://' + oldHost + ':' + stored.ESPHomeDashboardPort : '');\n\
+									const address = String(data.ESPHomeDashboardIP || '').trim();\n\
+									const withPort = /^(\\[[^\\]]+\\]|[^:]+):(\\d+)$/.exec(address);\n\
+									const host = withPort ? withPort[1] : address;\n\
+									const current = data.ESPHomeDashboardUrl;\n\
+									if (current && current !== previous) { return current; }\n\
+									const urlHost = host.includes(':') && !host.startsWith('[') ? '[' + host + ']' : host;\n\
+									const url = urlHost ? 'http://' + urlHost + ':' + (withPort ? Number(withPort[2]) : data.ESPHomeDashboardPort) : '';\n\
+									data.ESPHomeDashboardCalculatedUrl = url;\n\
+									return url;",
 								"ignoreOwnChanges": true
 							}
+						},
+						"ESPHomeDashboardCalculatedUrl": {
+							"type": "text",
+							"hidden": true
 						}
 					}
 				},

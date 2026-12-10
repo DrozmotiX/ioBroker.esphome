@@ -91,15 +91,27 @@ function isDashboardApiError(error: unknown): error is DashboardApiError {
 }
 
 /**
- * URL of the dashboard from the address the browser reaches it at and its port.
- * Same as the calculateFunc of ESPHomeDashboardUrl in admin/jsonConfig.json5.
+ * URL the browser uses for the dashboard. An explicit port in the address takes precedence.
  *
- * @param address - IP address or host name, an IPv6 address is put in brackets
- * @param port - Port of the dashboard
+ * @param address - IP address or host name, optionally with a port
+ * @param port - Default port of the dashboard
+ */
+export function splitDashboardAddress(address: string, port: string | number): { host: string; port: string | number } {
+    const value = address.trim();
+    const withPort = /^(\[[^\]]+\]|[^:]+):(\d+)$/.exec(value);
+    return withPort ? { host: withPort[1], port: Number(withPort[2]) } : { host: value, port };
+}
+
+/**
+ * Build the browser URL from the configured address and port.
+ *
+ * @param address - IP address or host name, optionally with a port
+ * @param port - Default port of the dashboard
  */
 export function buildDashboardUrl(address: string, port: string | number): string {
-    const host = address.includes(':') && !address.startsWith('[') ? `[${address}]` : address;
-    return `http://${host}:${port}`;
+    const { host, port: urlPort } = splitDashboardAddress(address, port);
+    const urlHost = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
+    return urlHost ? `http://${urlHost}:${urlPort}` : '';
 }
 
 /**

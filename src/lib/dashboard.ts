@@ -10,7 +10,7 @@ import type DockerPlugin from '@iobroker/plugin-docker';
 import type * as DockerPluginModule from '@iobroker/plugin-docker';
 import type { getVenv } from 'autopy' with { 'resolution-mode': 'import' };
 import * as fs from 'node:fs';
-import { buildDashboardUrl } from './dashboardApi';
+import { buildDashboardUrl, splitDashboardAddress } from './dashboardApi';
 import {
     autoDetect,
     buildRequirements,
@@ -308,20 +308,25 @@ class Dashboard {
 
     /**
      * Migrate configuration from older adapter versions
-     * Automatically set ESPHomeDashboardUrl if ESPHomeDashboardIP is set but URL is empty
+     * Normalize saved addresses containing a port and repair empty or automatically generated URLs.
      */
     async migrateConfig(): Promise<void> {
         try {
-            // Check if migration is needed:
-            // ESPHomeDashboardIP is not empty AND ESPHomeDashboardUrl is empty
-            if (this.adapter.config.ESPHomeDashboardIP && !this.adapter.config.ESPHomeDashboardUrl) {
-                const calculatedUrl = buildDashboardUrl(
-                    this.adapter.config.ESPHomeDashboardIP,
-                    this.adapter.config.ESPHomeDashboardPort,
-                );
-
-                this.log.info(`Migrating configuration: Setting ESPHomeDashboardUrl to ${calculatedUrl}`);
-
+            const {
+                ESPHomeDashboardIP: address,
+                ESPHomeDashboardPort: port,
+                ESPHomeDashboardUrl: url,
+            } = this.adapter.config;
+            if (!address?.trim()) {
+                return;
+            }
+            const { host, port: dashboardPort } = splitDashboardAddress(address, port);
+            const calculatedUrl = buildDashboardUrl(address, port);
+            // Older versions wrapped any address containing a colon in IPv6 brackets, including host:port.
+            const legacyHost = address.includes(':') && !address.startsWith('[') ? `[${address}]` : address;
+            const legacyUrl = `http://${legacyHost}:${port}`;
+            const dashboardUrl = !url || url === legacyUrl ? calculatedUrl : url;
+            if (host !== address || dashboardPort !== port || dashboardUrl !== url) {
                 const adapterObj = await this.adapter.getForeignObjectAsync(`system.adapter.${this.adapter.namespace}`);
                 if (!adapterObj) {
                     this.log.error(
@@ -335,7 +340,9 @@ class Dashboard {
                     );
                     return;
                 }
-                adapterObj.native.ESPHomeDashboardUrl = calculatedUrl;
+                adapterObj.native.ESPHomeDashboardIP = host;
+                adapterObj.native.ESPHomeDashboardPort = dashboardPort;
+                adapterObj.native.ESPHomeDashboardUrl = dashboardUrl;
                 await this.adapter.setForeignObject(adapterObj._id, adapterObj);
 
                 this.log.info(`Configuration migrated successfully. ESPHomeDashboardUrl set to: ${calculatedUrl}`);
