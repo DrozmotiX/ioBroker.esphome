@@ -1014,9 +1014,23 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                 let unit = '';
                 let writable = true;
                 let writeValue = state[stateName];
+                let stateCommon: Partial<ioBroker.StateCommon> | undefined;
 
                 // Define if state should be writable
                 switch (stateName) {
+                    case 'colorTemperature': {
+                        unit = 'mired';
+                        stateCommon = {};
+                        const { minMireds, maxMireds } = entity.config;
+                        if (typeof minMireds === 'number' && Number.isFinite(minMireds) && minMireds > 0) {
+                            stateCommon.min = minMireds;
+                        }
+                        if (typeof maxMireds === 'number' && Number.isFinite(maxMireds) && maxMireds > 0) {
+                            stateCommon.max = maxMireds;
+                        }
+                        break;
+                    }
+
                     case 'currentTemperature':
                         unit = `°C`;
                         writable = false;
@@ -1077,7 +1091,6 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                     stateName === `green` ||
                     stateName === `red` ||
                     stateName === `white` ||
-                    stateName === `colorTemperature` ||
                     stateName === `colorBrightness` ||
                     stateName === `coldWhite` ||
                     stateName === `warmWhite`
@@ -1169,6 +1182,7 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                         writeValue,
                         unit,
                         writable,
+                        stateCommon,
                     );
                 }
             }
@@ -1342,6 +1356,8 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                         common.role !== this.createdStatesDetails[objName].role ||
                         common.read !== this.createdStatesDetails[objName].read ||
                         common.unit !== this.createdStatesDetails[objName].unit ||
+                        common.min !== this.createdStatesDetails[objName].min ||
+                        common.max !== this.createdStatesDetails[objName].max ||
                         common.write !== this.createdStatesDetails[objName].write ||
                         JSON.stringify(common.states) !== JSON.stringify(this.createdStatesDetails[objName].states)))
             ) {
@@ -1905,14 +1921,30 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                     });
                 } else if (entityDetails(deviceIP, device[4]).type === `Light`) {
                     let writeValue = state.val;
-                    // Add unit to temperature states
+                    if (device[5] === 'colorTemperature') {
+                        const colorTemperature =
+                            typeof writeValue === 'number' || typeof writeValue === 'string' ? Number(writeValue) : NaN;
+                        if (!Number.isFinite(colorTemperature) || colorTemperature <= 0) {
+                            return;
+                        }
+                        const lightState = entityDetails(deviceIP, device[4]).states!;
+                        // ESPHome selects the appropriate color mode and derives cold/warm white levels from mireds.
+                        clientDetails[deviceIP].client!.connection.lightCommandService({
+                            key: lightState.key,
+                            colorTemperature,
+                            transitionLength: lightState.transitionLength,
+                        });
+                        lightState.colorTemperature = colorTemperature;
+                        return;
+                    }
+
+                    // Convert ioBroker's 0–255 channel values to ESPHome's 0–1 range.
                     if (
                         device[5] === `brightness` ||
                         device[5] === `blue` ||
                         device[5] === `green` ||
                         device[5] === `red` ||
                         device[5] === `white` ||
-                        device[5] === `colorTemperature` ||
                         device[5] === `colorBrightness` ||
                         device[5] === `coldWhite` ||
                         device[5] === `warmWhite`

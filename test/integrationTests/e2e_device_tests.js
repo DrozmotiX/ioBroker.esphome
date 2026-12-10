@@ -469,6 +469,27 @@ exports.runTests = function (suite) {
                 await waitForAckedState(harness, `${entity}.state`, val => val === false, 'to be confirmed off');
             });
 
+            for (const name of ['E2E Color Temperature Light', 'E2E Cold Warm White Light']) {
+                it(`controls ${name} in mireds`, async () => {
+                    const entity = await findEntity(harness, 'Light', name);
+                    const id = `${entity}.colorTemperature`;
+                    await waitForAckedState(harness, id, val => val >= 160 && val <= 500, 'to report mireds');
+                    const object = await harness.objects.getObjectAsync(id);
+                    expect(object.common).to.include({ unit: 'mired', min: 160, max: 500, write: true });
+
+                    await writeCommand(harness, `${entity}.state`, true);
+                    await waitForAckedState(harness, `${entity}.state`, val => val === true, 'to be on');
+
+                    await writeCommand(harness, id, 370);
+                    await waitForAckedState(harness, id, val => val === 370, 'to be confirmed at 370 mireds');
+                    await writeCommand(harness, id, 250);
+                    await waitForAckedState(harness, id, val => val === 250, 'to be confirmed at 250 mireds');
+                    if (name === 'E2E Cold Warm White Light') {
+                        await waitForAckedState(harness, `${entity}.warmWhite`, val => val < 255, 'to dim warm white');
+                    }
+                });
+            }
+
             it('controls a Fan', async () => {
                 const entity = await findEntity(harness, 'Fan', 'E2E Fan');
                 await waitForAckedState(harness, `${entity}.state`, val => val === false, 'to start off');
