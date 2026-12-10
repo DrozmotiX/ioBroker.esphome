@@ -33,6 +33,7 @@ import EsphomeDeviceManagement, {
 } from './lib/deviceManagement';
 import ClientDetails from './lib/helpers';
 import { getAdapterHelp } from './lib/help';
+import OfflineNotifications from './lib/offlineNotifications';
 import stateAttr from './lib/stateAttr'; // Load attribute library
 import YamlFileManager from './lib/yamlFileManager';
 
@@ -104,6 +105,7 @@ const COLOR_CAPABILITY = {
 };
 
 class Esphome extends utils.Adapter implements EsphomeDeviceSource {
+    private readonly offlineNotifications = new OfflineNotifications(this);
     /** Memory array of an initiated device by Device Identifier (name) and IP */
     declare private deviceStateRelation: Record<string, { ip: string }>;
     /** Common of every state created by stateSetCreate(), to skip unchanged object updates */
@@ -1517,6 +1519,7 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
      */
     onUnload(callback: () => void): void {
         try {
+            this.offlineNotifications.stop();
             // this.log.debug(JSON.stringify(clientDetails));
 
             // Set all online states to false
@@ -1699,6 +1702,7 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
             await initiateNDevice();
         } else {
             // Device is known, update encryptionKey or apiPass
+            this.offlineNotifications.forget(ip);
             // Ensure all existing connections are closed, will trigger disconnect event to clean-up memory attributes
             try {
                 clientDetails[ip].client!.disconnect();
@@ -1727,6 +1731,7 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
         if (!clientDetails[ip]) {
             return { error: 'Unknown device %s', args: [ip] };
         }
+        this.offlineNotifications.forget(ip);
         // Ensure all existing connections are closed, will trigger disconnect event to clean-up memory attributes
         clientDetails[ip].client?.disconnect();
         // Try to delete Device Object including all underlying states
@@ -2186,6 +2191,10 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                     await this.delObjectAsync(knownDevices[device]._id, {
                         recursive: true,
                     });
+                    const host: unknown = knownDevices[device].native.ip;
+                    if (typeof host === 'string') {
+                        this.offlineNotifications.forget(host);
+                    }
                 }
             }
             if (!knownDevices) {
@@ -2236,11 +2245,9 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
             }
 
             // Update device connection indicator
-            await this.stateSetCreate(
-                `${deviceName}.info._online`,
-                `Online state`,
-                isDeviceOnline(clientDetails[host]),
-            );
+            const online = isDeviceOnline(clientDetails[host]);
+            this.offlineNotifications.update(host, clientDetails[host].deviceFriendlyName || deviceName, online);
+            await this.stateSetCreate(`${deviceName}.info._online`, `Online state`, online);
             await this.updateConnectionState();
             // Write connection status to info channel
             await this.stateSetCreate(`${deviceName}.info._connectionStatus`, `Connection status`, connectionStatus);
