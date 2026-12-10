@@ -377,7 +377,7 @@ sensor:
 
 If connection was successfully, the Device will be initiated and all related states created to control their attributes.  
 When making any changes to your YAML configuration, reboot of the ESP will disconnect and initiate a new connection.  
-During this process, states not part anymore of YAML configuration will be automatically removed.
+After the device reconnects, the adapter removes obsolete entity channels and their states. Individual states in channels that the device still reports are kept. Delete those manually from the Objects tab if needed.
 
 ![DevicesOK](admin/img/deviceTree.png)
 
