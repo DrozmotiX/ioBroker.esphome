@@ -23,6 +23,8 @@ import {
     connectionStateValue,
     isDeviceOnline,
 } from './lib/connectionState';
+import { BleForwarder, bleTargetInstance } from './lib/bleForwarder';
+import { BleGattBridge } from './lib/bleGattBridge';
 import Dashboard from './lib/dashboard';
 import { discoveryOptions } from './lib/discoveryOptions';
 import EsphomeDeviceManagement, {
@@ -113,6 +115,10 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
     declare private yamlFileManager: YamlFileManager;
     declare private dashboard: Dashboard;
     declare private deviceManagement: EsphomeDeviceManagement;
+    /** Forwards the advertisements of Bluetooth proxies to ioBroker.ble, see src/lib/bleForwarder.ts */
+    declare private bleForwarder: BleForwarder;
+    /** Connections to BLE devices through Bluetooth proxies for ioBroker.ble, see src/lib/bleGattBridge.ts */
+    declare private bleGattBridge: BleGattBridge;
     /** Last value written to info.connectedDevices, see updateConnectionState() */
     declare private connectedDevicesList: string | undefined;
 
@@ -138,6 +144,10 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
 
         // Initialize ESPHome Dashboard handling
         this.dashboard = new Dashboard(this);
+
+        // Disabled until the settings are known, see onReady()
+        this.bleForwarder = new BleForwarder(this, null);
+        this.bleGattBridge = new BleGattBridge(this, this.bleForwarder);
     }
 
     /**
@@ -147,6 +157,13 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
         // Integration with the ioBroker device manager, handles all "dm:" messages itself.
         // Created here as it accesses the objects database right away.
         this.deviceManagement = new EsphomeDeviceManagement(this);
+
+        // Forwarding of BLE advertisements to ioBroker.ble, has to exist before the first device connects
+        this.bleForwarder = new BleForwarder(this, bleTargetInstance(this.config.bleForwardInstance));
+        this.bleGattBridge = new BleGattBridge(this, this.bleForwarder);
+        if (this.bleForwarder.enabled) {
+            this.log.info(`BLE advertisements of Bluetooth proxies are forwarded to ${this.bleForwarder.target}`);
+        }
 
         await this.initConnectionStates();
         try {
@@ -407,6 +424,9 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
             clientDetails[host].client = new Client(clientSettings);
             let unreadableFrameLogged = false;
 
+            // Listen for the BLE advertisements a Bluetooth proxy receives (if they are forwarded)
+            this.bleForwarder.attach(host, clientDetails[host].client);
+
             // Connection listener
             clientDetails[host].client.on('connected', async () => {
                 try {
@@ -430,6 +450,8 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
 
             clientDetails[host].client.on('disconnected', async () => {
                 try {
+                    this.bleForwarder.disconnected(host);
+                    this.bleGattBridge.disconnected(host);
                     if (clientDetails[host].deviceName != null) {
                         delete this.deviceStateRelation[clientDetails[host].deviceName];
                         delete clientDetails[host].deviceInfo;
@@ -477,6 +499,10 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                 clientDetails[host].connectStatus = 'initialized';
 
                 await this.updateConnectionStatus(host, true, false, 'initialized', false);
+
+                // A Bluetooth proxy is asked for its advertisements with every new connection
+                this.bleForwarder.initialized(host, clientDetails[host].deviceInfo);
+                this.bleGattBridge.initialized(host, clientDetails[host].deviceInfo);
 
                 // Start timer to clean up unneeded objects
                 if (resetTimers[host]) {
@@ -1031,6 +1057,19 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
 
                 // Define if state should be writable
                 switch (stateName) {
+                    case 'colorTemperature': {
+                        unit = 'mired';
+                        stateCommon = {};
+                        const { minMireds, maxMireds } = entity.config;
+                        if (typeof minMireds === 'number' && Number.isFinite(minMireds) && minMireds > 0) {
+                            stateCommon.min = minMireds;
+                        }
+                        if (typeof maxMireds === 'number' && Number.isFinite(maxMireds) && maxMireds > 0) {
+                            stateCommon.max = maxMireds;
+                        }
+                        break;
+                    }
+
                     case 'effect': {
                         if (entity.type === 'Light' && Array.isArray(entity.config.effectsList)) {
                             const effects = (entity.config.effectsList as unknown[]).filter(
@@ -1045,6 +1084,7 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                         }
                         break;
                     }
+
                     case 'currentTemperature':
                         unit = `°C`;
                         writable = false;
@@ -1105,7 +1145,6 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                     stateName === `green` ||
                     stateName === `red` ||
                     stateName === `white` ||
-                    stateName === `colorTemperature` ||
                     stateName === `colorBrightness` ||
                     stateName === `coldWhite` ||
                     stateName === `warmWhite`
@@ -1227,83 +1266,27 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
     }
 
     /**
-     * Traverses the json-object and provides all information for creating/updating states
+     * Publish device and entity metadata. Objects and nonempty arrays stay in their existing JSON-text states.
      *
-     * @param jObject Json-object to be added as states
-     * @param parent Defines the parent object in the state tree; default=root
-     * @param replaceName Steers if name from child should be used as name for structure element (channel); default=false
-     * @param replaceID Steers if ID from child should be used as ID for structure element (channel); default=false;
-     * @param state_expire expire time for the current setState in seconds; default is no expire
+     * @param data Device info or entity configuration
+     * @param parent Parent object ID
      */
-    async traverseJson(
-        jObject: any,
-        parent: string | null = null,
-        replaceName = false,
-        replaceID = false,
-        state_expire = 0,
-    ): Promise<void> {
-        let id = null;
-        let value = null;
-        let name = null;
-
+    async traverseJson(data: object, parent: string): Promise<void> {
         try {
-            for (const i in jObject) {
-                name = i;
-                if (!!jObject[i] && typeof jObject[i] === 'object' && jObject[i] === '[object Object]') {
-                    if (parent == null) {
-                        id = i;
-                        if (replaceName) {
-                            if (jObject[i].name) {
-                                name = jObject[i].name;
-                            }
-                        }
-                        if (replaceID) {
-                            if (jObject[i].id) {
-                                id = jObject[i].id;
-                            }
-                        }
-                    } else {
-                        id = `${parent}.${i}`;
-                        if (replaceName) {
-                            if (jObject[i].name) {
-                                name = jObject[i].name;
-                            }
-                        }
-                        if (replaceID) {
-                            if (jObject[i].id) {
-                                id = `${parent}.${jObject[i].id}`;
-                            }
-                        }
-                    }
-                    // Avoid channel creation for empty arrays/objects
-                    if (Object.keys(jObject[i]).length !== 0) {
-                        // console.log(`park`);
-                        await this.setObjectAsync(id, {
-                            type: 'channel',
-                            common: {
-                                name: name,
-                            },
-                            native: {},
-                        });
-                        await this.traverseJson(jObject[i], id, replaceName, replaceID, state_expire);
-                    } else {
-                        this.log.debug(`State ${id} received with empty array, ignore channel creation`);
-                    }
-                } else {
-                    value = jObject[i];
-                    if (parent == null) {
-                        id = i;
-                    } else {
-                        id = `${parent}.${i}`;
-                    }
-                    if (typeof jObject[i] == 'object') {
-                        value = JSON.stringify(value);
-                    }
-                    //avoid state creation if empty
-                    if (value !== '[]') {
-                        this.log.debug(`create id ${id} with value ${value} and name ${name}`);
-                        await this.stateSetCreate(id, name, value);
-                    }
+            for (const [name, entry] of Object.entries(data) as [string, unknown][]) {
+                const value = typeof entry === 'object' ? JSON.stringify(entry) : entry;
+                if (
+                    value !== undefined &&
+                    typeof value !== 'string' &&
+                    typeof value !== 'number' &&
+                    typeof value !== 'boolean'
+                ) {
+                    continue;
+                }
+                if (value !== '[]') {
+                    const id = `${parent}.${name}`;
+                    this.log.debug(`create id ${id} with value ${value} and name ${name}`);
+                    await this.stateSetCreate(id, name, value);
                 }
             }
         } catch (error) {
@@ -1371,6 +1354,8 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                         common.role !== this.createdStatesDetails[objName].role ||
                         common.read !== this.createdStatesDetails[objName].read ||
                         common.unit !== this.createdStatesDetails[objName].unit ||
+                        common.min !== this.createdStatesDetails[objName].min ||
+                        common.max !== this.createdStatesDetails[objName].max ||
                         common.write !== this.createdStatesDetails[objName].write ||
                         JSON.stringify(common.states) !== JSON.stringify(this.createdStatesDetails[objName].states)))
             ) {
@@ -1408,27 +1393,20 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
      * @param error Caught value, anything can be thrown in JavaScript
      */
     errorHandler(codepart: string, error: unknown): void {
-        let errorMsg = error;
-        if (error instanceof Error && error.stack != null) {
-            errorMsg = error.stack;
+        this.log.error(`${codepart} ${String(error instanceof Error ? (error.stack ?? error.message) : error)}`);
+        if (disableSentry || !this.supportsFeature?.('PLUGINS')) {
+            return;
         }
+
         try {
-            if (!disableSentry) {
-                this.log.info(`[Error caught and send to Sentry, thank you collaborating!] error: ${String(errorMsg)}`);
-                if (this.supportsFeature && this.supportsFeature('PLUGINS')) {
-                    const sentryInstance = this.getPluginInstance('sentry');
-                    if (sentryInstance && typeof sentryInstance.getSentryObject === 'function') {
-                        const sentryObject = sentryInstance.getSentryObject();
-                        if (sentryObject) {
-                            sentryObject.captureException(errorMsg);
-                        }
-                    }
-                }
-            } else {
-                this.log.error(`Sentry disabled, error caught : ${String(errorMsg)}`);
+            const plugin = this.getPluginInstance('sentry');
+            const sentry = plugin?.getSentryObject?.();
+            if (sentry) {
+                sentry.captureException(error);
+                this.log.debug(`${codepart} Exception submitted to the Sentry plugin`);
             }
-        } catch (error) {
-            this.log.error(`Error in function sendSentry: ${String(error)}`);
+        } catch (reportingError) {
+            this.log.error(`Could not submit exception to Sentry: ${String(reportingError)}`);
         }
     }
 
@@ -1535,6 +1513,10 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
      */
     onUnload(callback: () => void): void {
         try {
+            // While the devices are still connected, so they can be told to stop sending advertisements
+            this.bleGattBridge.stop();
+            this.bleForwarder.stop();
+
             this.offlineNotifications.stop();
             // this.log.debug(JSON.stringify(clientDetails));
 
@@ -1547,10 +1529,7 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                         val: false,
                         ack: true,
                     });
-                }
-
-                if (discovery) {
-                    discovery.destroy();
+                    void this.setState(`${deviceName}.info.unreachable`, { val: true, ack: true });
                 }
 
                 try {
@@ -1558,6 +1537,14 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                 } catch (e) {
                     this.log.debug(`[onUnload] ${JSON.stringify(e)}`);
                 }
+            }
+
+            const activeDiscovery = discovery;
+            discovery = undefined;
+            try {
+                activeDiscovery?.destroy();
+            } catch (error) {
+                this.errorHandler('[onUnload: discovery]', error);
             }
 
             // Ensure all possible running timers are cleared
@@ -1588,6 +1575,11 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
      * @param obj - The message object
      */
     async onMessage(obj: ioBroker.Message): Promise<void> {
+        if (obj.command?.startsWith('gatt:')) {
+            // Commands of ioBroker.ble for connections to BLE devices (src/lib/bleGattBridge.ts)
+            await this.bleGattBridge.handleMessage(obj);
+            return;
+        }
         if (obj.command?.startsWith('dm:')) {
             // Handled by the device manager integration (src/lib/deviceManagement.ts)
             return;
@@ -1762,6 +1754,7 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
 
         // Clean memory data
         delete clientDetails[ip];
+        this.bleForwarder.detach(ip);
         await this.updateConnectionState();
 
         return { result: 'OK - Device successfully removed' };
@@ -1798,6 +1791,10 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
      * @param state - The new state value
      */
     async onStateChange(id: string, state: ioBroker.State | null | undefined): Promise<void> {
+        // The state alive of ioBroker.ble, see src/lib/bleGattBridge.ts
+        if (this.bleGattBridge.handleStateChange(id, state)) {
+            return;
+        }
         try {
             if (state && state.ack === false) {
                 const device = id.split('.');
@@ -1960,14 +1957,30 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                     });
                 } else if (entityDetails(deviceIP, device[4]).type === `Light`) {
                     let writeValue = state.val;
-                    // Add unit to temperature states
+                    if (device[5] === 'colorTemperature') {
+                        const colorTemperature =
+                            typeof writeValue === 'number' || typeof writeValue === 'string' ? Number(writeValue) : NaN;
+                        if (!Number.isFinite(colorTemperature) || colorTemperature <= 0) {
+                            return;
+                        }
+                        const lightState = entityDetails(deviceIP, device[4]).states!;
+                        // ESPHome selects the appropriate color mode and derives cold/warm white levels from mireds.
+                        clientDetails[deviceIP].client!.connection.lightCommandService({
+                            key: lightState.key,
+                            colorTemperature,
+                            transitionLength: lightState.transitionLength,
+                        });
+                        lightState.colorTemperature = colorTemperature;
+                        return;
+                    }
+
+                    // Convert ioBroker's 0–255 channel values to ESPHome's 0–1 range.
                     if (
                         device[5] === `brightness` ||
                         device[5] === `blue` ||
                         device[5] === `green` ||
                         device[5] === `red` ||
                         device[5] === `white` ||
-                        device[5] === `colorTemperature` ||
                         device[5] === `colorBrightness` ||
                         device[5] === `coldWhite` ||
                         device[5] === `warmWhite`
@@ -2144,11 +2157,24 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                 });
 
                 // Set online state to false, will be set to true at successfully connected
-                await this.stateSetCreate(`${_devices.rows[currDevice].id}.info._online`, `Online state`, false);
+                await this.setDeviceReachability(_devices.rows[currDevice].id, false);
             }
         } catch (error) {
             this.errorHandler(`[resetOnlineStates]`, error);
         }
+    }
+
+    /**
+     * Publish both ioBroker reachability states from the same connection status.
+     *
+     * @param deviceId Device object ID, relative or absolute
+     * @param online Whether the device is connected
+     */
+    private async setDeviceReachability(deviceId: string, online: boolean): Promise<void> {
+        await Promise.all([
+            this.stateSetCreate(`${deviceId}.info._online`, 'Online state', online),
+            this.stateSetCreate(`${deviceId}.info.unreachable`, 'Device unreachable', !online),
+        ]);
     }
 
     async objectCleanup(ip: string): Promise<void> {
@@ -2263,7 +2289,7 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
             // Update device connection indicator
             const online = isDeviceOnline(clientDetails[host]);
             this.offlineNotifications.update(host, clientDetails[host].deviceFriendlyName || deviceName, online);
-            await this.stateSetCreate(`${deviceName}.info._online`, `Online state`, online);
+            await this.setDeviceReachability(deviceName, online);
             await this.updateConnectionState();
             // Write connection status to info channel
             await this.stateSetCreate(`${deviceName}.info._connectionStatus`, `Connection status`, connectionStatus);

@@ -139,14 +139,20 @@ const stateAttrb: Record<string, StateAttribute> = {
         write: false,
         role: 'indicator',
     },
-    // <device>.info._online: true while the device is connected. indicator.reachable is the ioBroker
-    // role for "device reachable", so other adapters can see an ESPHome device's online state.
+    // Keep the existing online state and role for scripts and visualizations.
     'Online state': {
         name: 'Online state',
         type: 'boolean',
         read: true,
         write: false,
         role: 'indicator.reachable',
+    },
+    'Device unreachable': {
+        name: 'Device unreachable',
+        type: 'boolean',
+        read: true,
+        write: false,
+        role: 'indicator.maintenance.unreach',
     },
 };
 

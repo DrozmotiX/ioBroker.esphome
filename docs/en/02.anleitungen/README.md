@@ -38,4 +38,9 @@ Guides by task: connecting devices, using the dashboard, controlling devices, wo
 - [How do I detect presence via a Bluetooth beacon or smartwatch?](05.automatisieren.md#detect-presence-via-bluetooth-beacon)
 - [How do I use the white channel of an RGBW lamp automatically?](05.automatisieren.md#use-white-channel-rgbw-lamp)
 
+## [How do I use ESPHome Bluetooth proxies with ioBroker?](06.bluetooth-proxys.md)
+
+- [How do I forward the Bluetooth data of a proxy to ioBroker?](06.bluetooth-proxys.md#forward-bluetooth-proxy-data-iobroker)
+- [Can ioBroker connect to Bluetooth devices through a proxy?](06.bluetooth-proxys.md#connect-ble-devices-through-proxy)
+
 [Back to the overview](../README.md)

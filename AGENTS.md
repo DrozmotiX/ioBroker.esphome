@@ -18,6 +18,8 @@ Single-file adapter (`src/main.ts`, ~2700 lines) extending `@iobroker/adapter-co
 | `src/lib/dashboardRequirements.ts` | Python requirements of the dashboard (ESPHome, Pillow, ESPHome Device Builder)     |
 | `src/lib/deviceManagement.ts`      | ioBroker device manager (`@iobroker/dm-utils`): list / add / edit / delete devices |
 | `src/lib/discoveryOptions.ts`      | Options of the MDNS discovery for the listening address (IPv4 or IPv6 interface)   |
+| `src/lib/bleForwarder.ts`          | Forwards the BLE advertisements of Bluetooth proxies to ioBroker.ble2              |
+| `src/lib/bleGattBridge.ts`         | Connections to BLE devices through Bluetooth proxies for ioBroker.ble2 (`gatt:*`)  |
 
 **Two optional subsystems run in-process alongside device connections:**
 
@@ -90,7 +92,7 @@ npm run test:integration                      # starts the adapter in a test ioB
 
 > `npm run lint` locally does NOT enforce `--max-warnings 0` but CI does — always run the eslint command above directly.
 
-Unit tests live next to the code they test as `src/**/*.test.ts` (e.g. `src/lib/dashboardApi.test.ts`) and run via `npm run test:unit`. The integration test suite lives in `test/integrationTests/` (index, dashboard_tests, docker_dashboard_tests, version_fetch_tests, version_migration_tests, e2e_device_tests, known_device_tests, settings_cleanup_tests) and is imported by `test/integration.js`.
+Unit tests live next to the code they test as `src/**/*.test.ts` (e.g. `src/lib/dashboardApi.test.ts`) and run via `npm run test:unit`. The integration test suite lives in `test/integrationTests/` (index, dashboard_tests, docker_dashboard_tests, version_fetch_tests, version_migration_tests, e2e_device_tests, known_device_tests, settings_cleanup_tests, ble_forwarding_tests, ble_gatt_tests) and is imported by `test/integration.js`.
 
 ### End-to-end test with a real ESPHome device
 
@@ -143,6 +145,99 @@ Use `I18n.getTranslatedObject('English text')` directly (like ioBroker.miner / i
 `translateWithArgs()` for texts with `%s`: adapter-core fills only the first `%s` and returns `{}` for a `%s` text
 without arguments. Results and errors `main.ts` passes to the device manager (`DeviceActionResult`) are English
 texts of `src/i18n` with their `%s` values in `args`; a unit test checks every such text has a translation.
+
+## Bluetooth proxies (BLE forwarding)
+
+`BleForwarder` (`src/lib/bleForwarder.ts`) delivers the advertisements devices with `bluetooth_proxy` receive to
+ioBroker.ble2 over its gateway interface "ble-gateway/1" (types in `src/lib/gateway-protocol.ts` of ioBroker.ble2):
+`sendTo('ble2.0', 'gateway:advertisements', { gatewayId, items: [{ address, addressType, rssi, data }] })`, no callback.
+Enabled by the setting `bleForwardInstance` (`"ble2.0"`, empty = off, `bleTargetInstance()`; `ble.N` is still accepted).
+Beta: the setting and its header have `expertMode: true` in `jsonConfig.json5` until the feature is tested with real
+hardware; the docs say it is only visible in expert mode.
+
+- The dependency points one way: this adapter knows ioBroker.ble2, not the other way round. It passes the raw payload
+  (`data`, base64) on without parsing it; decoding, deduplication across proxies and "which devices are recorded" are
+  ioBroker.ble2's business. Do not add Bluetooth knowledge here.
+- `attach()` after `new Client()`, `initialized()` in the `initialized` event (subscribes with
+  `connection.subscribeBluetoothAdvertisementService()`, every time: the subscription ends with the connection),
+  `disconnected()` / `detach()` / `stop()` on disconnect, device removal and unload.
+- Only devices with the raw advertisement bit (`1 << 5`) in `deviceInfo.bluetoothProxyFeatureFlags` are subscribed
+  (ESPHome >= 2023.6.0). The client option `initializeSubscribeBLEAdvertisements` is not used, it would subscribe at
+  every device.
+- The raw payload is read from `client.connection.frameHelper.on('message')`: the mapped events of the library
+  (`ble`, `message.BluetoothLERawAdvertisementsResponse`) have the payload parsed and removed.
+- Advertisements are collected for 250 ms per proxy, the same payload of the same BLE device is sent once per batch, at
+  most 500 per message. The gateway ID is the ESPHome name (`gatewayId()`); a second proxy with the same name gets
+  `<name>-<host>` (a host of more than 24 characters as a 12 character hash; the name is cut so the suffix stays within
+  64 characters, with `-2`, `-3`, ... if that is taken too) and
+  a warning, so two proxies never share a gateway. An empty batch announces a proxy and is
+  repeated after 30 s without a message, checked every 10 s, so never more than 40 s pass: ioBroker.ble2 takes a
+  gateway offline after 60 s of silence.
+- Tests: `src/lib/bleForwarder.test.ts` builds the messages with the protobuf classes of the library.
+  `test/integrationTests/ble_forwarding_tests.js` runs the adapter against `fakeBluetoothProxy.js` (plaintext native
+  API on `127.0.0.1:6053`, the host platform of the E2E device has no Bluetooth) and reads the messages sent to the target instance.
+
+### GATT connections (`BleGattBridge`, stage 2 of the gateway interface)
+
+`BleGattBridge` (`src/lib/bleGattBridge.ts`) lets ioBroker.ble2 connect to BLE devices through proxies whose feature
+flags have bit 1 (active connections). The binding specification is `docs/spec-phase-2-gatt.md` in the ioBroker.ble2
+repository (`SimonFischer04/ioBroker.ble2`), part C is this adapter.
+
+- It uses the proxies `BleForwarder` subscribed (`listGateways()`, `findGateway()`), same target instance. It
+  announces them with `gateway:announce` (with callback, payload `{ protocol, gateways }`, each gateway with
+  `gatewayId`, `connect`, `freeSlots`, `slotLimit`) every 30 s and whenever the free slots change
+  (`SubscribeBluetoothConnectionsFreeRequest`).
+  The answer carries the `epoch` (start time) of ioBroker.ble2: a new epoch, `gatt:connect` with a new epoch or
+  `system.adapter.<target>.alive` = false close all connections ioBroker.ble2 opened.
+- It answers `gatt:connect|disconnect|getServices|read|write|writeDescriptor|subscribe` (only from the target instance, else
+  `INVALID_PAYLOAD`) with `{ error: null, result }` or `{ error: { code, message } }`, and sends
+  `gateway:connectionState` (connection ended without being asked) and `gateway:notification` without callback.
+- **The GATT methods of the client library must not be used**: they match answers by message type only, not by
+  address and handle, so two BLE devices at one proxy would get each other's answers. The bridge sends with
+  `client.connection.sendMessage(new pb.…)` (classes from `@2colors/esphome-native-api/lib/utils/messages`, typed in
+  `src/lib/esphome-native-api-messages.d.ts`) and matches `message.<Type>` events by address (and handle).
+- Answers after the mapping of the library: `uuid` is a UUID with dashes **or an empty string** when the device set
+  `shortUuid` instead (canonical UUID = `shortUuid` as 8 hex digits + `-0000-1000-8000-00805f9b34fb`), `data` is
+  base64, `address` a number (`macFromAddress()` for the MAC).
+- `gatt:writeSequence` (phase 4, `docs/spec-phase-4-pvvx-ota.md` in ioBroker.ble2): up to
+  `MAX_WRITE_SEQUENCE_LENGTH` (64) writes to one handle in order, then optionally one read. Announced as
+  `features: ['writeSequence']` for proxies that can connect. Writes with response wait for each confirmation, writes
+  without response go out directly; `WRITE_SEQUENCE_GAP_MS` (0) adds a pause between them if real hardware needs it.
+  The first failed write ends the sequence, the message says after how many writes. The whole sequence ends after
+  `WRITE_SEQUENCE_DEADLINE_MS` (25 s) at the latest with `TIMEOUT`, below the 30 s ioBroker.ble2 waits, so no write
+  goes out after the caller gave up.
+- Connection lifecycle per proxy: `connections` (open), `connecting` (attempts in flight, `sent` once the request went
+  to the proxy) and `releases` (addresses whose slot is not known to be free yet). **connected:false does not release
+  a slot**: ESPHome sends it at DISCONNECT_EVT with the slot still in use and again at CLOSE_EVT, before it frees the
+  slot and sends a `BluetoothConnectionsFreeResponse`. A release ends only with such a slot report: with firmware that
+  reports `allocated` (as many entries as slots in use, `reportsAllocated`) when the address is not in it after a
+  connected:false or after it was allocated; with older firmware the first report after a connected:false. After every
+  connected:false of a pending release the bridge asks for the slots (`SubscribeBluetoothConnectionsFreeRequest`).
+  Releases come from disconnects the bridge sends, connections the device ends and attempts given up (`giveUp()`
+  disconnects those already sent). A connect to an address waits for its release (`released()`). A disconnect is sent
+  once per release (every request brings its own connected:false and slot report, also for an address without
+  connection); only a connection completed after it (connected:true) makes the bridge send another. Slot reports
+  cannot be matched to a request, so while a connect waits a connected:false is its failure only in this order:
+  a report with the address allocated (the proxy reserves the slot when it takes the request), the false, then a
+  report with it free. A false and a report still queued from earlier come before the allocation and are ignored.
+  Old firmware: a connected:false is the failure at once. Cleanup (`alive` = false, new epoch, `stop()`) closes the open connections and cancels
+  the attempts; a connection completed after its attempt was given up is disconnected when its answer arrives. Other
+  releases only hold slots and are waited for at most `TIMEOUTS_MS.disconnect`. One `gatt:connect` (release and
+  connect) ends after `CONNECT_DEADLINE_MS` (20 s, below the 25 s of ioBroker.ble2); with less than 2 s left no
+  connect is started. `gatt:disconnect` answers after the release or `TIMEOUTS_MS.disconnect`. A proxy that is lost
+  or initialized again drops all of it.
+- `allocated` is a repeated uint64. ESPHome writes it one field per value; google-protobuf 4 in the client library
+  cannot read the packed form, so the tests encode it like ESPHome (`unpackedUint64()`, `encodeConnectionsFree()`).
+- `data` must be strict base64 (whole groups of four, padding only at the end): `A` or `==` are rejected instead of
+  being written as an empty value.
+- `gatt:subscribe` only sends `BluetoothGATTNotifyRequest`, so the proxy passes the notifications on. With V3
+  connections the client must also write the CCCD (`00002902-…`), as `bleak-esphome` does: ioBroker.ble2 does that
+  itself with `gatt:writeDescriptor` (`BluetoothGATTWriteDescriptorRequest`, confirmed by `BluetoothGATTWriteResponse`).
+  This adapter has no Bluetooth knowledge of its own. **Not verified on hardware.**
+- Tests: `src/lib/bleGattBridge.test.ts` (fake connection, answers built with the `pb` classes).
+  `test/integrationTests/ble_gatt_tests.js` plays the BLE adapter against `fakeBluetoothProxy.js`, which answers the GATT
+  requests (one pvvx-like service 0x1f10 / characteristic 0x1f1f, 3 slots). Its services response is encoded by hand:
+  google-protobuf 4 cannot read the packed UUID list `setUuidList()` would write.
 
 ## GITHUB_TOKEN Usage
 

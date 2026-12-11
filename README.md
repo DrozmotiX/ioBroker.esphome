@@ -209,8 +209,7 @@ This adapter can optionally integrate the ESPHome Dashboard into ioBroker's admi
 
 - Enable "Native Integration of ESPHome Dashboard" in adapter settings
 - Uses integrated Python environment (no external setup required)
-- Dashboard runs on port 6052 by default
-- Set Dashboard IP to `127.0.0.1:6052` for admin integration
+- Enter the ioBroker host’s IP address or hostname in **Dashboard IP** (e.g., `192.168.1.10`). Set the dashboard port separately under **Advanced**. The default is `6052`.
 
 **Option 1b: Built-in Dashboard in Docker (beta)**
 
@@ -278,6 +277,8 @@ Using the integrated dashboard when the iobroker is using https currently requir
     4. it should look something like this:
        ![ESPHomeDashboardUrl.png](admin/img/ESPHomeDashboardUrl.png)
     5. if you run the dashboard on an external host, you can also use the url to an external dashboard instance here
+
+Changing the dashboard address or port regenerates the HTTP URL. Use those fields to recover from an incorrect URL. If you use an HTTPS proxy, enter its full URL after setting the address and port.
 
 ## How to use this adapter
 
@@ -504,6 +505,48 @@ When an RGBW-capable light is detected (i.e. it exposes a `white` state), the ad
 
 **Behaviour when disabled (default):** the `white` channel is never touched automatically; users control it independently.
 
+## Bluetooth proxies
+
+ESPHome devices with the [`bluetooth_proxy`](https://esphome.io/components/bluetooth_proxy/) component receive the
+advertisements of the Bluetooth Low Energy devices around them: thermometers, plant sensors, buttons and so on.
+This adapter can pass these advertisements on to the [BLE adapter](https://github.com/SimonFischer04/ioBroker.ble2)
+(ioBroker.ble2), which decodes them (BTHome, Xiaomi, RuuviTag, ...) and creates the states. Several proxies
+distributed in the house then work like one receiver with a long range, without a Bluetooth stick at the ioBroker host.
+
+1. Add the component to the YAML of the device, it needs an ESP32:
+
+    ```yaml
+    esp32_ble_tracker:
+
+    bluetooth_proxy:
+    ```
+
+2. Install the BLE adapter (ioBroker.ble2) in a version that accepts advertisements from other adapters. If the ioBroker host has no
+   Bluetooth hardware, disable "Use the Bluetooth adapter of this host" in its settings.
+3. Turn on the expert mode of the admin. In the main settings of this adapter, select the instance of the BLE adapter
+   under **Bluetooth proxies (Beta)** → **Forward BLE advertisements to**. Nothing is forwarded while no instance is
+   selected. The feature is in beta and only shown in expert mode until it is tested with real hardware.
+
+Every proxy shows up in the BLE adapter as a gateway named after the device, e.g. `esphome.0:proxy-og`. Which BLE
+devices are recorded is decided there ("Accept new devices", monitored services), this adapter passes on everything the
+proxies receive without looking into it.
+
+Some BLE devices need a connection, e.g. to read values that are not advertised or to set the clock of a thermometer.
+The BLE adapter can connect to them through a proxy when the proxy allows connections:
+
+```yaml
+bluetooth_proxy:
+    active: true
+```
+
+An ESP32 has usually 3 connection slots. The proxy reports its free slots to the BLE adapter, which picks a proxy that
+receives the device and has a slot free. Connections are closed when the BLE adapter stops or restarts.
+Through these connections the BLE adapter can also set the clock of pvvx thermometers and install firmware updates on
+them.
+
+The firmware of the proxy has to be ESPHome 2023.6.0 or newer. A proxy can only serve one API client with Bluetooth:
+do not connect Home Assistant to the same device at the same time.
+
 ## Tasmota / ESPEasy migration
 
 Migrating from previous Sonoff Tasmota or ESPEasy setups is very easy. You just need to have ESPHome create a binary for you and then upload that in the web interface.  
@@ -528,6 +571,11 @@ If you like my work, please consider a personal donation
 
 - (@SimonFischer04) **NEW**: The directory of the YAML files can be chosen in the advanced settings of the ESPHome Dashboard ("YAML directory"), e.g. the one of an existing ESPHome installation, by browsing the disk of the ioBroker host. The dashboard (with and without Docker) and the YAML file management use it, empty keeps `iobroker-data/esphome.<instance>`. The root of the file system, the ioBroker data directory, the directories above it and `iobroker-data/files` are refused. The container of the Docker Integration does not change the owners of files in a chosen directory, the ioBroker user needs read and write access to it. BackItUp does not back up a chosen directory (#548)
 - (@SimonFischer04) **BREAKING**: Requires admin 8.3.11 or newer, the first version with the folder selection of the settings
+- (@SimonFischer04) **NEW**: Bluetooth proxies: the BLE advertisements devices with the `bluetooth_proxy` component receive can be forwarded to the BLE adapter (ioBroker.ble2), which decodes them (BTHome, Xiaomi, RuuviTag, ...). Select its instance under "Forward BLE advertisements to" in the main settings; nothing is forwarded by default. Beta: the setting is only shown in expert mode until the feature is tested with real hardware
+- (@SimonFischer04) **NEW**: Bluetooth proxies with `bluetooth_proxy: active: true` let the BLE adapter connect to BLE devices (read, write, notifications), e.g. to set the clock of a thermometer. Needs a BLE adapter that supports connections through gateways
+- (@SimonFischer04) **NEW**: Bluetooth proxies support the command `gatt:writeSequence` of the BLE adapter, which it uses for firmware updates of pvvx thermometers, and `gatt:writeDescriptor`, with which it switches notifications on
+- (@SimonFischer04) **NEW**: The instances of the BLE adapter under its current name ioBroker.ble2 (`ble2.0`, ...) can be selected as target
+- **FIXED**: Light `colorTemperature` reads and writes now use ESPHome’s native mired values (#582). Update scripts and scenes that compensate for the old scaling. For example, write `370` for 370 mireds.
 - **FIXED**: ioBroker now acknowledges local TextSensor writes for existing display scripts while the device is connected (#590). Use an ESPHome `text:` entity to send a value to the device.
 - (@DutchmanNL) **FIXED**: A wrong API password is logged once per outage instead of on every reconnect attempt (#586)
 - (@DutchmanNL) **FIXED**: When the ESPHome Dashboard cannot create its configuration directory, the error is logged with its cause and, for a permission error, the hint to run `iobroker fix` (#585)
