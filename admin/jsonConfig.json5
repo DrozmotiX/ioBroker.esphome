@@ -245,6 +245,26 @@
 							"default": 1,
 							"label": "lblPingAttempts",
 							"help": "hlpPingAttempts"
+						},
+
+						"offlineNotifications": {
+							"newLine": true,
+							"type": "checkbox",
+							"xs": 12,
+							"sm": 8,
+							"label": "lblOfflineNotifications",
+							"help": "hlpOfflineNotifications"
+						},
+
+						"offlineNotificationDelay": {
+							"type": "number",
+							"xs": 12,
+							"sm": 4,
+							"min": 1,
+							"max": 3600,
+							"default": 120,
+							"hidden": "!data.offlineNotifications",
+							"label": "lblOfflineNotificationDelay"
 						}
 					}
 				}
@@ -589,26 +609,10 @@
 							"label": "URL of ESPHome Dashboard",
 							onChange: {
 								"alsoDependsOn": ["ESPHomeDashboardIP", "ESPHomeDashboardPort"],
-								// Track the last automatic URL so edits to the address or port preserve a custom URL.
-								"calculateFunc": "const stored = originalData || {};\n\
-									const oldAddress = String(stored.ESPHomeDashboardIP || '');\n\
-									const oldHost = oldAddress.includes(':') && !oldAddress.startsWith('[') ? '[' + oldAddress + ']' : oldAddress;\n\
-									const previous = data.ESPHomeDashboardCalculatedUrl || (oldHost ? 'http://' + oldHost + ':' + stored.ESPHomeDashboardPort : '');\n\
-									const address = String(data.ESPHomeDashboardIP || '').trim();\n\
-									const withPort = /^(\\[[^\\]]+\\]|[^:]+):(\\d+)$/.exec(address);\n\
-									const host = withPort ? withPort[1] : address;\n\
-									const current = data.ESPHomeDashboardUrl;\n\
-									if (current && current !== previous) { return current; }\n\
-									const urlHost = host.includes(':') && !host.startsWith('[') ? '[' + host + ']' : host;\n\
-									const url = urlHost ? 'http://' + urlHost + ':' + (withPort ? Number(withPort[2]) : data.ESPHomeDashboardPort) : '';\n\
-									data.ESPHomeDashboardCalculatedUrl = url;\n\
-									return url;",
+								// Same as buildDashboardUrl() in src/lib/dashboardApi.ts: an IPv6 address needs brackets in the URL
+								"calculateFunc": "`http://${String(data.ESPHomeDashboardIP).includes(':') && !String(data.ESPHomeDashboardIP).startsWith('[') ? `[${data.ESPHomeDashboardIP}]` : data.ESPHomeDashboardIP}:${data.ESPHomeDashboardPort}`",
 								"ignoreOwnChanges": true
 							}
-						},
-						"ESPHomeDashboardCalculatedUrl": {
-							"type": "text",
-							"hidden": true
 						}
 					}
 				},

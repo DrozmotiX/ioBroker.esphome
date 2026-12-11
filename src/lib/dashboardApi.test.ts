@@ -279,46 +279,17 @@ describe('Dashboard API – buildDashboardUrl()', () => {
         expect(dashboardApi.buildDashboardUrl('[fd00::2]', 6052)).to.equal('http://[fd00::2]:6052');
     });
 
-    function calculateDashboardUrl(): (data: Record<string, unknown>, originalData?: object) => string {
+    it('matches the calculateFunc of ESPHomeDashboardUrl in jsonConfig.json5', () => {
         const jsonConfig = readFileSync(path.join(__dirname, '../../admin/jsonConfig.json5'), 'utf8');
-        const definition = jsonConfig.replace(/\\\r?\n[\t ]*/g, '');
-        const script = /"ESPHomeDashboardUrl":[\s\S]*?"calculateFunc": ("(?:[^"\\]|\\.)*")/.exec(definition)![1];
-        return new Function('data', 'originalData', JSON.parse(script) as string) as ReturnType<
-            typeof calculateDashboardUrl
-        >;
-    }
-
-    for (const [address, host, port] of [
-        ['192.168.0.2:6053', '192.168.0.2', 6053],
-        ['iobroker.local:6054', 'iobroker.local', 6054],
-        ['[fd00::2]:6055', '[fd00::2]', 6055],
-        ['fd00::2', 'fd00::2', 6052],
-    ] as const) {
-        it(`handles dashboard address ${address} in Admin and migration`, () => {
-            const data = { ESPHomeDashboardIP: address, ESPHomeDashboardPort: 6052 };
-            const url = calculateDashboardUrl()(data);
-            expect(data.ESPHomeDashboardIP).to.equal(address);
-            expect(dashboardApi.splitDashboardAddress(address, 6052)).to.deep.equal({ host, port });
-            expect(url).to.equal(dashboardApi.buildDashboardUrl(address, 6052));
-            expect(url).to.equal(dashboardApi.buildDashboardUrl(host, port));
-        });
-    }
-
-    it('updates generated URLs over multiple edits and preserves a manual URL', () => {
-        const calculate = calculateDashboardUrl();
-        const original = {
-            ESPHomeDashboardIP: 'esphome.local',
-            ESPHomeDashboardPort: 6052,
-            ESPHomeDashboardUrl: 'http://esphome.local:6052',
-        };
-        const data = { ...original, ESPHomeDashboardPort: 6053 };
-        data.ESPHomeDashboardUrl = calculate(data, original);
-        expect(data.ESPHomeDashboardUrl).to.equal('http://esphome.local:6053');
-        data.ESPHomeDashboardIP = 'another.local';
-        data.ESPHomeDashboardUrl = calculate(data, original);
-        expect(data.ESPHomeDashboardUrl).to.equal('http://another.local:6053');
-        data.ESPHomeDashboardUrl = 'https://proxy.local/proxy.0/esphome/';
-        data.ESPHomeDashboardPort = 6054;
-        expect(calculate(data, original)).to.equal('https://proxy.local/proxy.0/esphome/');
+        const calculateFunc = JSON.parse(
+            /"ESPHomeDashboardUrl":[\s\S]*?"calculateFunc": ("(?:[^"\\]|\\.)*")/.exec(jsonConfig)![1],
+        ) as string;
+        // Evaluated by admin the same way, with the form data as "data"
+        const calculate = new Function('data', `return ${calculateFunc};`) as (data: object) => string;
+        for (const address of ['192.168.0.2', 'iobroker.local', 'fd00::2', '[fd00::2]']) {
+            expect(calculate({ ESPHomeDashboardIP: address, ESPHomeDashboardPort: 6052 }), address).to.equal(
+                dashboardApi.buildDashboardUrl(address, 6052),
+            );
+        }
     });
 });

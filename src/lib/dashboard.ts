@@ -10,7 +10,7 @@ import type DockerPlugin from '@iobroker/plugin-docker';
 import type * as DockerPluginModule from '@iobroker/plugin-docker';
 import type { getVenv } from 'autopy' with { 'resolution-mode': 'import' };
 import * as fs from 'node:fs';
-import { buildDashboardUrl, splitDashboardAddress } from './dashboardApi';
+import { buildDashboardUrl } from './dashboardApi';
 import {
     autoDetect,
     buildRequirements,
@@ -64,6 +64,23 @@ interface ResourceRegistry {
 
 /** One entry of a version dropDown in the adapter configuration */
 type VersionDropDownEntry = string | { label: string; value: string };
+
+/**
+ * Read release names from the GitHub response or from a cache written by an earlier adapter version.
+ *
+ * @param releases - The release array, or an object keyed by release index
+ */
+function dashboardReleaseNames(releases: unknown): string[] {
+    if (!releases || typeof releases !== 'object') {
+        return [];
+    }
+    const entries: unknown[] = Object.values(releases);
+    return entries.flatMap(release =>
+        release && typeof release === 'object' && 'name' in release && typeof release.name === 'string' && release.name
+            ? [release.name]
+            : [],
+    );
+}
 
 /** Adapter functions used by the dashboard, implemented by the Esphome adapter class in main.ts */
 export interface DashboardAdapter extends ioBroker.Adapter {
@@ -264,12 +281,10 @@ class Dashboard {
     private startLogWrite: Promise<void> | undefined;
     /** The start log changed while it was written */
     private startLogChanged = false;
-    /** Memory cache of all available ESPHome Dashboard versions */
-    private readonly dashboardVersions: string[] = [];
-    /** Memory cache for available Pillow versions */
-    private readonly pillowVersions: string[] = [];
-    /** Memory cache for available ESPHome Device Builder versions */
-    private readonly deviceBuilderVersions: string[] = [];
+    /** Share in-flight and completed version lookups between startup and Admin requests. */
+    private dashboardVersions?: Promise<string[]>;
+    private pillowVersions?: Promise<string[]>;
+    private deviceBuilderVersions?: Promise<string[]>;
 
     /**
      * Constructor for Dashboard
@@ -308,25 +323,20 @@ class Dashboard {
 
     /**
      * Migrate configuration from older adapter versions
-     * Normalize saved addresses containing a port and repair empty or automatically generated URLs.
+     * Automatically set ESPHomeDashboardUrl if ESPHomeDashboardIP is set but URL is empty
      */
     async migrateConfig(): Promise<void> {
         try {
-            const {
-                ESPHomeDashboardIP: address,
-                ESPHomeDashboardPort: port,
-                ESPHomeDashboardUrl: url,
-            } = this.adapter.config;
-            if (!address?.trim()) {
-                return;
-            }
-            const { host, port: dashboardPort } = splitDashboardAddress(address, port);
-            const calculatedUrl = buildDashboardUrl(address, port);
-            // Older versions wrapped any address containing a colon in IPv6 brackets, including host:port.
-            const legacyHost = address.includes(':') && !address.startsWith('[') ? `[${address}]` : address;
-            const legacyUrl = `http://${legacyHost}:${port}`;
-            const dashboardUrl = !url || url === legacyUrl ? calculatedUrl : url;
-            if (host !== address || dashboardPort !== port || dashboardUrl !== url) {
+            // Check if migration is needed:
+            // ESPHomeDashboardIP is not empty AND ESPHomeDashboardUrl is empty
+            if (this.adapter.config.ESPHomeDashboardIP && !this.adapter.config.ESPHomeDashboardUrl) {
+                const calculatedUrl = buildDashboardUrl(
+                    this.adapter.config.ESPHomeDashboardIP,
+                    this.adapter.config.ESPHomeDashboardPort,
+                );
+
+                this.log.info(`Migrating configuration: Setting ESPHomeDashboardUrl to ${calculatedUrl}`);
+
                 const adapterObj = await this.adapter.getForeignObjectAsync(`system.adapter.${this.adapter.namespace}`);
                 if (!adapterObj) {
                     this.log.error(
@@ -340,9 +350,7 @@ class Dashboard {
                     );
                     return;
                 }
-                adapterObj.native.ESPHomeDashboardIP = host;
-                adapterObj.native.ESPHomeDashboardPort = dashboardPort;
-                adapterObj.native.ESPHomeDashboardUrl = dashboardUrl;
+                adapterObj.native.ESPHomeDashboardUrl = calculatedUrl;
                 await this.adapter.setForeignObject(adapterObj._id, adapterObj);
 
                 this.log.info(`Configuration migrated successfully. ESPHomeDashboardUrl set to: ${calculatedUrl}`);
@@ -470,16 +478,15 @@ class Dashboard {
 
             // The dashboard tab of admin shows a hint and the start log until the dashboard answers
             this.startLog.length = 0;
-            if (this.adapter.config.ESPHomeDashboardEnabled) {
-                await this.setStatus('starting');
-            } else {
+            if (!this.adapter.config.ESPHomeDashboardEnabled) {
                 this.writeStartLog();
                 await this.setStatus('disabled');
+                await this.removeLeftoverContainer();
+                this.log.info('Native Integration of ESPHome Dashboard disabled');
+                return;
             }
+            await this.setStatus('starting');
 
-            // Get all current available ESPHome Dashboard versions
-            /** GitHub releases by index, only the name is used */
-            let content: Record<string, { name: string }> | undefined;
             let lastUsed: string | undefined;
             let useDashBoardVersion = '';
 
@@ -494,54 +501,14 @@ class Dashboard {
                 // State does not exist
             }
 
-            try {
-                const response = await fetch('https://api.github.com/repos/esphome/esphome/releases');
-                if (!response.ok) {
-                    throw new Error(
-                        `GitHub releases request failed with status ${response.status}: ${response.statusText}`,
-                    );
-                }
-                content = (await response.json()) as Record<string, { name: string }>;
-            } catch (error) {
-                this.errorHandler(`[espHomeDashboard-VersionCall]`, error);
-            }
-
-            // If the response was successful, write versions names to a memory array
-            if (content) {
-                await this.adapter.stateSetCreate(
-                    `_ESPHomeDashboard.versionCache`,
-                    'versionCache',
-                    JSON.stringify(content),
-                );
-                for (const version in content) {
-                    this.dashboardVersions.push(content[version].name);
-                }
-                await this.adapter.stateSetCreate(`_ESPHomeDashboard.newestVersion`, 'newestVersion', content[0].name);
-            } else {
-                // Not possible to load latest versions, use fallback
-                this.log.warn(
-                    `Unable to retrieve current Dashboard release versions, using cached values. Check your internet connection`,
-                );
-                const cachedState = await this.adapter.getStateAsync(`_ESPHomeDashboard.versionCache`);
-                if (cachedState && cachedState.val) {
-                    const cachedVersions = JSON.parse(String(cachedState.val)) as Record<string, { name: string }>;
-                    for (const version in cachedVersions) {
-                        this.dashboardVersions.push(cachedVersions[version].name);
-                    }
-                }
-            }
+            const dashboardVersions = await (this.dashboardVersions ??= this.fetchAndCacheDashboardVersions());
 
             // The version can also be typed in the adapter configuration (e.g. a beta release)
             const configuredVersion = normalizeVersion(this.adapter.config.ESPHomeDashboardVersion);
-            if (configuredVersion !== '' && configuredVersion !== 'Always last available') {
+            if (configuredVersion === 'Always last available') {
+                useDashBoardVersion = dashboardVersions[0] ?? '';
+            } else {
                 useDashBoardVersion = configuredVersion;
-            } else if (configuredVersion === 'Always last available') {
-                if (content) {
-                    useDashBoardVersion = content[0].name;
-                } else if (this.dashboardVersions.length > 0) {
-                    // Use first cached version if available
-                    useDashBoardVersion = this.dashboardVersions[0];
-                }
             }
 
             if (useDashBoardVersion !== '') {
@@ -555,10 +522,10 @@ class Dashboard {
             }
 
             // Versions for the dropDowns of the adapter configuration
-            this.pillowVersions.length = 0;
-            this.pillowVersions.push(...(await this.fetchAndCachePillowVersions()));
-            this.deviceBuilderVersions.length = 0;
-            this.deviceBuilderVersions.push(...(await this.fetchAndCacheDeviceBuilderVersions()));
+            await Promise.all([
+                (this.pillowVersions ??= this.fetchAndCachePillowVersions()),
+                (this.deviceBuilderVersions ??= this.fetchAndCacheDeviceBuilderVersions()),
+            ]);
 
             if (this.adapter.config.ESPHomeDashboardEnabled) {
                 // Not awaited: only a hint, an older host answers only after a timeout
@@ -998,6 +965,52 @@ class Dashboard {
         }
     }
 
+    /** Fetch ESPHome releases, retaining the last successful list when GitHub is unavailable or rate-limited. */
+    private async fetchAndCacheDashboardVersions(): Promise<string[]> {
+        const cacheState = '_ESPHomeDashboard.versionCache';
+        try {
+            const token = process.env.GITHUB_TOKEN;
+            const response = await fetch(
+                'https://api.github.com/repos/esphome/esphome/releases',
+                token ? { headers: { Authorization: `Bearer ${token}` } } : undefined,
+            );
+            if (!response.ok) {
+                const rateLimited =
+                    response.status === 429 ||
+                    (response.status === 403 &&
+                        (response.headers.get('x-ratelimit-remaining') === '0' ||
+                            response.headers.has('retry-after') ||
+                            /rate limit/i.test(await response.text())));
+                throw new Error(
+                    rateLimited
+                        ? 'GitHub API rate limit reached'
+                        : `GitHub releases request failed with status ${response.status}: ${response.statusText}`,
+                );
+            }
+            const releases: unknown = await response.json();
+            const versions = dashboardReleaseNames(releases);
+            if (versions.length === 0) {
+                throw new Error('GitHub returned no ESPHome releases');
+            }
+            await this.adapter.stateSetCreate(cacheState, 'versionCache', JSON.stringify(releases));
+            await this.adapter.stateSetCreate('_ESPHomeDashboard.newestVersion', 'newestVersion', versions[0]);
+            return versions;
+        } catch (error) {
+            const reason = error instanceof Error ? error.message : String(error);
+            this.log.warn(`Unable to retrieve current Dashboard release versions, using cached values. ${reason}`);
+        }
+
+        try {
+            const cached = await this.adapter.getStateAsync(cacheState);
+            if (cached?.val) {
+                return dashboardReleaseNames(JSON.parse(String(cached.val)));
+            }
+        } catch {
+            // Missing or unreadable cache, the configured or last selected version can still be used.
+        }
+        return [];
+    }
+
     /**
      * Fetch Pillow versions from PyPI and cache them
      *
@@ -1043,9 +1056,14 @@ class Dashboard {
         try {
             const cachedPillowVersions = await this.adapter.getStateAsync(`_ESPHomeDashboard.pillowVersionCache`);
             if (cachedPillowVersions && cachedPillowVersions.val) {
-                const versions = JSON.parse(String(cachedPillowVersions.val));
-                this.log.info(`Loaded ${versions.length} Pillow versions from cache`);
-                return versions;
+                const versions: unknown = JSON.parse(String(cachedPillowVersions.val));
+                if (Array.isArray(versions) && versions.length > 0) {
+                    const cachedVersions = versions.filter((version): version is string => typeof version === 'string');
+                    if (cachedVersions.length > 0) {
+                        this.log.info(`Loaded ${cachedVersions.length} Pillow versions from cache`);
+                        return cachedVersions;
+                    }
+                }
             }
         } catch {
             // Cache read failed, will use fallback
@@ -1360,16 +1378,12 @@ class Dashboard {
      *
      * @returns dropDown entries, "Always last available" first
      */
-    getDashboardVersionDropDown(): VersionDropDownEntry[] {
-        const dropDownEntry: VersionDropDownEntry[] = [];
-        dropDownEntry.push('Always last available');
-        // eslint-disable-next-line @typescript-eslint/no-for-in-array -- for...in kept: it also tolerates a missing (undefined) value
-        for (const versions in this.dashboardVersions) {
-            dropDownEntry.push({
-                label: this.dashboardVersions[versions],
-                value: this.dashboardVersions[versions],
-            });
-        }
+    async getDashboardVersionDropDown(): Promise<VersionDropDownEntry[]> {
+        const versions = await (this.dashboardVersions ??= this.fetchAndCacheDashboardVersions());
+        const dropDownEntry: VersionDropDownEntry[] = [
+            'Always last available',
+            ...versions.map(version => ({ label: version, value: version })),
+        ];
         // The version new installations default to must always be selectable, also
         // when the release list could not be retrieved from GitHub
         this.ensureVersionInDropDown(dropDownEntry, defaultDashboardVersion);
@@ -1381,31 +1395,10 @@ class Dashboard {
      *
      * @returns dropDown entries, "Auto Detect" first
      */
-    getPillowVersionDropDown(): VersionDropDownEntry[] {
-        const dropDownEntry: VersionDropDownEntry[] = [];
-        // "Always last available" is not offered: the newest Pillow conflicts with the version ESPHome pins
-        dropDownEntry.push(autoDetect);
-
-        // Use cached versions from memory
-        if (this.pillowVersions.length > 0) {
-            for (const version of this.pillowVersions) {
-                dropDownEntry.push({
-                    label: version,
-                    value: version,
-                });
-            }
-        } else {
-            // Fallback versions if cache is empty
-            this.log.info('No cached Pillow versions available, using fallback versions');
-            const fallbackVersions = ['12.2.0', '12.1.1', '12.0.0', '11.3.0', '11.2.0', '11.1.0'];
-            for (const version of fallbackVersions) {
-                dropDownEntry.push({
-                    label: version,
-                    value: version,
-                });
-            }
-        }
-        return dropDownEntry;
+    async getPillowVersionDropDown(): Promise<VersionDropDownEntry[]> {
+        const versions = await (this.pillowVersions ??= this.fetchAndCachePillowVersions());
+        // "Always last available" is not offered: the newest Pillow conflicts with the version ESPHome pins.
+        return [autoDetect, ...versions.map(version => ({ label: version, value: version }))];
     }
 
     /**
@@ -1413,9 +1406,10 @@ class Dashboard {
      *
      * @returns dropDown entries, "Auto Detect" first
      */
-    getDeviceBuilderVersionDropDown(): VersionDropDownEntry[] {
+    async getDeviceBuilderVersionDropDown(): Promise<VersionDropDownEntry[]> {
+        const versions = await (this.deviceBuilderVersions ??= this.fetchAndCacheDeviceBuilderVersions());
         const dropDownEntry: VersionDropDownEntry[] = [autoDetect];
-        for (const version of this.deviceBuilderVersions) {
+        for (const version of versions) {
             dropDownEntry.push({ label: version, value: version });
         }
         // A selected version must stay selectable, also when the release list could not be retrieved
