@@ -50,7 +50,13 @@ services:
                     fi
                     # /root cannot be used by this user
                     export HOME=/tmp
-                    exec setpriv --reuid="$IOBROKER_UID" --regid="$IOBROKER_GID" --clear-groups /entrypoint.sh "$@"
+                    # The supplementary groups of the instance (IOBROKER_GROUPS), so a directory shared with a group
+                    # can be used like by the adapter itself
+                    groups=--clear-groups
+                    if [ -n "$IOBROKER_GROUPS" ]; then
+                        groups="--groups=$IOBROKER_GROUPS"
+                    fi
+                    exec setpriv --reuid="$IOBROKER_UID" --regid="$IOBROKER_GID" "$groups" /entrypoint.sh "$@"
                 fi
                 exec /entrypoint.sh "$@"
             # $0 of the script, the arguments of /entrypoint.sh follow

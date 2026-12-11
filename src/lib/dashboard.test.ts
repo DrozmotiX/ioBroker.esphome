@@ -269,6 +269,28 @@ describe('Dashboard version requests', () => {
         ]);
     });
 
+    it('does not install or start the native dashboard when the chosen YAML directory cannot be created', async () => {
+        globalThis.fetch = () => Promise.resolve(Response.json([]));
+        const dir = await mkdtemp(path.join(tmpdir(), 'esphome-native-'));
+        try {
+            const file = path.join(dir, 'file');
+            writeFileSync(file, '');
+            YamlFileManager.getDirectory = () => ({ dir: path.join(file, 'config'), custom: true });
+            const config = { ...native, ESPHomeDashboardEnabled: true, ESPHomeDashboardDocker: false };
+            const dashboard = new Dashboard(createAdapter(config, null, logs));
+            dashboard.removeLeftoverContainer = () => Promise.resolve();
+
+            await dashboard.start();
+            expect(logs.states['_ESPHomeDashboard.status']).to.equal('failed');
+            expect(logs.error).to.have.length(1);
+            expect(logs.error[0]).to.include('cannot use its configuration directory').and.to.include('ENOTDIR');
+            // stopped before the Python environment
+            expect(logs.info.some(msg => msg.includes('Starting ESPHome Dashboard'))).to.equal(false);
+        } finally {
+            await rm(dir, { recursive: true, force: true });
+        }
+    });
+
     it('names a chosen YAML directory and the backup it is not part of', async () => {
         globalThis.fetch = () => Promise.resolve(Response.json([]));
         YamlFileManager.getDirectory = () => ({ dir: '/srv/esphome', custom: true });
@@ -429,7 +451,10 @@ describe('ESPHome Dashboard in Docker', () => {
         }
         // The script of docker-compose.yaml switches to that user before it runs the entrypoint of the image
         const script = container.command?.[1];
-        expect(script).to.include('setpriv --reuid="$IOBROKER_UID" --regid="$IOBROKER_GID"');
+        expect(script).to.include('setpriv --reuid="$IOBROKER_UID" --regid="$IOBROKER_GID" "$groups"');
+        // the supplementary groups of the instance, none without them
+        expect(script).to.include('groups="--groups=$IOBROKER_GROUPS"');
+        expect(script).to.include('groups=--clear-groups');
         expect(script).to.include('exec /entrypoint.sh "$@"');
     });
 
@@ -1068,6 +1093,24 @@ describe('containerHostEnvironment', () => {
             IOBROKER_GID: '1002',
             TZ: 'Europe/Vienna',
         });
+    });
+
+    it('passes the supplementary groups of the instance', () => {
+        expect(
+            containerHostEnvironment({ uid: 1001, gid: 1002, groups: [1002, 20, 997, 20], timeZone: 'UTC' }),
+        ).to.deep.equal({
+            IOBROKER_UID: '1001',
+            IOBROKER_GID: '1002',
+            IOBROKER_GROUPS: '1002,20,997',
+            TZ: 'UTC',
+        });
+        // no groups without a user to run as
+        expect(containerHostEnvironment({ uid: 0, gid: 0, groups: [0, 20], timeZone: 'UTC' })).to.deep.equal({
+            TZ: 'UTC',
+        });
+        expect(containerHostEnvironment({ uid: 1001, gid: 1002, groups: [], timeZone: 'UTC' })).to.not.have.property(
+            'IOBROKER_GROUPS',
+        );
     });
 
     it('keeps root where ioBroker runs as root or there are no user ids (Windows)', () => {

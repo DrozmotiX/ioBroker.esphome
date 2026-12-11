@@ -147,16 +147,22 @@ export function dashboardCredentials(
  *   and that is UTC in the container. Its time zone detection (tzlocal) reads TZ; mounting /etc/localtime
  *   changes nothing, as the name of the zone comes from the symbolic link of the image.
  *
+ * - IOBROKER_GROUPS: the supplementary groups of that user, comma-separated, so the container may use what this
+ *   process may use through a group (e.g. the directory of another ESPHome installation shared with a group). The
+ *   permission check of a chosen YAML directory (ensureConfigDirectory()) then holds for the container as well.
+ *
  * @param host - user and time zone of this process
  * @param host.uid - user id, undefined on Windows
  * @param host.gid - group id, undefined on Windows
+ * @param host.groups - supplementary group ids, undefined on Windows
  * @param host.timeZone - IANA name of the time zone
  * @returns environment variables for the dashboard container
  */
 export function containerHostEnvironment(
-    host: { uid?: number; gid?: number; timeZone?: string } = {
+    host: { uid?: number; gid?: number; groups?: number[]; timeZone?: string } = {
         uid: process.getuid?.(),
         gid: process.getgid?.(),
+        groups: process.getgroups?.(),
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     },
 ): Record<string, string> {
@@ -164,6 +170,10 @@ export function containerHostEnvironment(
     if (host.uid && host.gid !== undefined) {
         environment.IOBROKER_UID = String(host.uid);
         environment.IOBROKER_GID = String(host.gid);
+        const groups = [...new Set(host.groups ?? [])].filter(gid => Number.isInteger(gid) && gid >= 0);
+        if (groups.length) {
+            environment.IOBROKER_GROUPS = groups.join(',');
+        }
     }
     // "Etc/Unknown": the time zone of the host could not be determined
     if (host.timeZone && host.timeZone !== 'Etc/Unknown' && /^[\w+\-/]+$/.test(host.timeZone)) {
@@ -565,6 +575,15 @@ class Dashboard {
                 const useDeviceBuilder = usesDeviceBuilder(useDashBoardVersion);
 
                 try {
+                    // Directory of the configuration files, before the Python environment takes minutes to install.
+                    // The default directory: the dashboard is started anyway, its own output then names the files
+                    // it cannot write. A chosen one is not started, like in Docker, the error names the directory.
+                    const { dir: configDir, custom } = this.getConfigDirectory();
+                    if (!(await ensureConfigDirectory(configDir, this.log, custom)) && custom) {
+                        await this.setStatus('failed');
+                        return;
+                    }
+
                     // This environment is adapter-managed; suppress pip's manual upgrade notices.
                     // Autopy's setup commands and later Python processes inherit this setting.
                     process.env.PIP_DISABLE_PIP_VERSION_CHECK = '1';
@@ -611,12 +630,6 @@ class Dashboard {
                         await this.setStatus('failed');
                         return;
                     }
-
-                    // Define directory to store configuration files
-                    const { dir: configDir, custom } = this.getConfigDirectory();
-
-                    // The dashboard is started anyway, its own output then names the files it cannot write
-                    await ensureConfigDirectory(configDir, this.log, custom);
 
                     const port = String(this.adapter.config.ESPHomeDashboardPort);
                     // From ESPHome 2026.7.0 on `esphome dashboard` only exits with an error, ESPHome Device

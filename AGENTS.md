@@ -274,7 +274,8 @@ The adapter itself calls `https://api.github.com/repos/esphome/esphome/releases`
   and calls `instanceIsReady()`, only when the dashboard is enabled. That also resolves when the pull or start failed (the plugin
   only warns), so the container state is checked with `containerList()` afterwards; the ready check keeps polling the container.
   The image entrypoint runs ESPHome Device Builder for `dashboard` since 2026.6.0. Toolchains go to the named volume `/cache`.
-  `containerHostEnvironment()` adds `IOBROKER_UID` / `IOBROKER_GID` (user of the instance) and `TZ` (ESPHome compiles the time zone
+  `containerHostEnvironment()` adds `IOBROKER_UID` / `IOBROKER_GID` (user of the instance), `IOBROKER_GROUPS` (its supplementary
+  groups, passed to `setpriv --groups`, so the container may use what the instance may use through a group) and `TZ` (ESPHome compiles the time zone
   of its system into devices; mounting `/etc/localtime` does not work, tzlocal reads `TZ`) to the environment. The script in
   `command` of `docker-compose.yaml` starts as root, chowns the new `/cache` volume and leftover root files in `/config` to that
   user and runs `/entrypoint.sh` with `setpriv` as that user: `/config` is shared with the dashboard process and the YAML file
@@ -306,10 +307,15 @@ The adapter itself calls `https://api.github.com/repos/esphome/esphome/releases`
 - YAML directory: `iobroker-data/esphome.<instance>`, or the advanced setting `ESPHomeConfigDirectory` (`diskSelector`,
   admin >= 8.3.11, relative paths relative to the data directory). `YamlFileManager.getDirectory()` resolves it for the
   dashboard process, the container mount and the YAML file management; `checkConfigDirectory()` refuses `/`, the data directory,
-  the directories above it and `iobroker-data/files`. `Dashboard.checkConfigDirectory()` checks it once in `start()` (status
-  `failed` when unusable) and logs a chosen one, as BackItUp only backs up `iobroker-data/esphome.*`. For a chosen directory the
-  container gets `IOBROKER_KEEP_CONFIG_OWNER=1`, so the script in `docker-compose.yaml` does not chown `/config`, and
-  `ensureConfigDirectory(dir, log, true)` checks that the ioBroker user can read and write it instead.
+  the directories above it and `iobroker-data/files`, with the paths as given and with their symbolic links resolved (nearest
+  existing parent for a directory that does not exist yet, data directory included). Choosing the default directory itself, also
+  through a link, counts as no choice (`custom: false`). Path functions follow the `platform` argument, so the unit tests check
+  Windows paths on Linux and the other way round; they pass `realpath: null` for paths that do not exist on the host.
+  `Dashboard.checkConfigDirectory()` checks it once in `start()` (status `failed` when unusable) and logs a chosen one, as
+  BackItUp only backs up `iobroker-data/esphome.*`. For a chosen directory the container gets `IOBROKER_KEEP_CONFIG_OWNER=1`, so the
+  script in `docker-compose.yaml` does not chown `/config`, and `ensureConfigDirectory(dir, log, true)` checks that the ioBroker user
+  can read and write it instead; when it cannot, neither the container nor the native dashboard is started (checked before the
+  Python environment is installed).
 
 ## Removed settings
 
