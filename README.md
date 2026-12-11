@@ -60,19 +60,10 @@ The Dashboard IP setting in the adapter configuration serves different purposes:
 
 **For Integrated Dashboard Tab in ioBroker Admin:**
 
-1. Enter the IP address and port where your ESPHome Dashboard is running
-2. **Built-in Dashboard:** Use the IP address of your ioBroker host (e.g., `192.168.1.10:6052`)
-    - **Important:** Do NOT use `127.0.0.1:6052` (nor `localhost:6052`) if you access ioBroker from other devices - the iframe will try to reach 127.0.0.1 from the client's browser, not the ioBroker server
-    - Only use `127.0.0.1:6052` if you ONLY access ioBroker admin from the same machine where ioBroker is running
-3. **External Dashboard:** Use the IP:port of your external ESPHome installation (e.g., `192.168.1.100:6052`)
-4. **HTTPS Setup:** For HTTPS environments, see the detailed HTTPS configuration section below
-
-**Dashboard IP Examples:**
-
-- Built-in (accessed from network): `192.168.1.10:6052` (replace with your ioBroker host IP)
-- Built-in (local only): `127.0.0.1:6052` (only if admin accessed on same machine)
-- External Host: `esphome.local:6052` or `192.168.1.100:6052`
-- HTTPS Proxy: `https://192.168.1.50:8082/proxy.0/esphome/`
+1. Enter only the dashboard’s IP address or host name in the address field. Set its port separately under **Advanced** (default `6052`).
+2. **Built-in Dashboard:** Use the address of your ioBroker host (e.g., `192.168.1.10`). Use `127.0.0.1` or `localhost` only when you open Admin from the ioBroker host itself, since the address is resolved by your browser.
+3. **External Dashboard:** Use the IP address or host name of your ESPHome installation (e.g., `192.168.1.100` or `esphome.local`).
+4. **HTTPS Setup:** Enter the full URL under **Advanced → URL of ESPHome Dashboard** (e.g., `https://192.168.1.50:8082/proxy.0/esphome/`). See [Using HTTPS](#using-https) for the ioBroker.web and ioBroker.proxy setup.
 
 ![ESPHome Dashboard IP Configuration](admin/img/ESPhomeDashboardIP.png)
 
@@ -252,8 +243,8 @@ This adapter can optionally integrate the ESPHome Dashboard into ioBroker's admi
 **Option 2: External Dashboard**
 
 - Use existing ESPHome installation (Docker, standalone, etc.)
-- Enter the external dashboard's IP:port in adapter settings
-- Example: `192.168.1.100:6052` for Docker container
+- Enter the external dashboard’s IP address or host name and set its port separately under **Advanced**.
+- For an HTTPS endpoint, enter the full URL under **Advanced → URL of ESPHome Dashboard**.
 
 **Option 3: No Dashboard Integration**
 

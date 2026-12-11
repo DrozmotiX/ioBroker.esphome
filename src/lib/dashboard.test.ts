@@ -15,6 +15,7 @@ import Dashboard, {
     pythonVersion,
 } from './dashboard';
 import stateAttr from './stateAttr';
+import YamlFileManager from './yamlFileManager';
 import { native } from '../../io-package.json';
 
 /** Root directory of the adapter, docker-compose.yaml lives there */
@@ -135,6 +136,7 @@ function createAdapter(config: Record<string, unknown>, plugin: DockerPlugin | n
             return undefined;
         },
         clearTimeout: noop,
+        extendObjectAsync: () => Promise.resolve(),
         updateConnectionState: () => {
             logs.connectionUpdates++;
             return Promise.resolve();
@@ -147,6 +149,100 @@ function createAdapter(config: Record<string, unknown>, plugin: DockerPlugin | n
         errorHandler: (codepart: string, error: unknown) => logs.error.push(`${codepart} ${String(error)}`),
     } as unknown as DashboardAdapter;
 }
+
+describe('Dashboard version requests', () => {
+    const fetch = globalThis.fetch;
+    const migrateDirectory = YamlFileManager.migrateDirectory;
+    let logs: Logs;
+
+    beforeEach(() => {
+        logs = { info: [], timers: [], callbacks: [], warn: [], error: [], connectionUpdates: 0, states: {} };
+        YamlFileManager.migrateDirectory = () => tmpdir();
+    });
+
+    afterEach(() => {
+        globalThis.fetch = fetch;
+        YamlFileManager.migrateDirectory = migrateDirectory;
+    });
+
+    it('skips all version requests at disabled startup and loads each dropdown on demand', async () => {
+        const urls: string[] = [];
+        globalThis.fetch = input => {
+            if (typeof input !== 'string') {
+                throw new Error('Expected a version lookup URL');
+            }
+            urls.push(input);
+            if (input.includes('github.com')) {
+                return Promise.resolve(Response.json([{ name: '2026.11.0' }]));
+            }
+            return Promise.resolve(Response.json({ releases: { '12.3.0': [{}] } }));
+        };
+        const dashboard = new Dashboard(createAdapter({ ...native, ESPHomeDashboardEnabled: false }, null, logs));
+        let cleanupCalls = 0;
+        dashboard.removeLeftoverContainer = () => {
+            cleanupCalls++;
+            return Promise.resolve();
+        };
+
+        await dashboard.start();
+        expect(logs.states['_ESPHomeDashboard.status']).to.equal('disabled');
+        expect(cleanupCalls).to.equal(1);
+        expect(urls).to.deep.equal([]);
+
+        const [versions, duplicate] = await Promise.all([
+            dashboard.getDashboardVersionDropDown(),
+            dashboard.getDashboardVersionDropDown(),
+        ]);
+        expect(versions).to.deep.equal(duplicate);
+        expect(versions).to.deep.include({ label: '2026.11.0', value: '2026.11.0' });
+        expect(urls).to.deep.equal(['https://api.github.com/repos/esphome/esphome/releases']);
+
+        for (const list of [
+            await dashboard.getPillowVersionDropDown(),
+            await dashboard.getDeviceBuilderVersionDropDown(),
+        ]) {
+            expect(list).to.deep.include({ label: '12.3.0', value: '12.3.0' });
+        }
+        expect(urls.slice(1)).to.deep.equal([
+            'https://pypi.org/pypi/pillow/json',
+            'https://pypi.org/pypi/esphome-device-builder/json',
+        ]);
+    });
+
+    it('warns once when GitHub rate-limits startup and uses the last successful list', async () => {
+        let githubRequests = 0;
+        globalThis.fetch = input => {
+            if (typeof input === 'string' && input.includes('github.com')) {
+                githubRequests++;
+                return Promise.resolve(new Response(null, { status: 403, headers: { 'x-ratelimit-remaining': '0' } }));
+            }
+            return Promise.resolve(Response.json({ releases: { '12.3.0': [{}] } }));
+        };
+        const cached = JSON.stringify([{ name: '2026.10.0' }]);
+        logs.states['_ESPHomeDashboard.versionCache'] = cached;
+        const config = {
+            ...native,
+            ESPHomeDashboardEnabled: true,
+            ESPHomeDashboardDocker: true,
+            ESPHomeDashboardVersion: 'Always last available',
+        };
+        const dashboard = new Dashboard(createAdapter(config, null, logs));
+        let startedVersion: string | undefined;
+        dashboard.startDockerContainer = version => {
+            startedVersion = version;
+            return Promise.resolve();
+        };
+
+        await dashboard.start();
+        const options = await dashboard.getDashboardVersionDropDown();
+        expect(options).to.deep.include({ label: '2026.10.0', value: '2026.10.0' });
+        expect(startedVersion).to.equal('2026.10.0');
+        expect(logs.states['_ESPHomeDashboard.versionCache']).to.equal(cached);
+        expect(githubRequests).to.equal(1);
+        expect(logs.warn.filter(warning => warning.includes('GitHub API rate limit reached'))).to.have.length(1);
+        expect(logs.error).to.deep.equal([]);
+    });
+});
 
 describe('ESPHome Dashboard in Docker', () => {
     let dir: string;

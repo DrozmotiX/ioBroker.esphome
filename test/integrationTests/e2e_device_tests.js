@@ -482,6 +482,20 @@ exports.runTests = function (suite) {
                 await waitForAckedState(harness, `${entity}.state`, val => val === false, 'to be confirmed off');
             });
 
+            it('lists a Light’s effects and stops an effect when the state is cleared', async () => {
+                const entity = await findEntity(harness, 'Light', 'E2E Light');
+                const id = `${entity}.effect`;
+                await waitForAckedState(harness, id, val => val === 'None', 'to start without an effect');
+                const object = await harness.objects.getObjectAsync(id);
+                expect(object.common.states).to.deep.equal({ None: 'None', 'E2E Pulse': 'E2E Pulse' });
+                await writeCommand(harness, `${entity}.state`, true);
+                await waitForAckedState(harness, `${entity}.state`, val => val === true, 'to be on');
+                await writeCommand(harness, id, 'E2E Pulse');
+                await waitForAckedState(harness, id, val => val === 'E2E Pulse', 'to start the effect');
+                await writeCommand(harness, id, '');
+                await waitForAckedState(harness, id, val => val === 'None', 'to stop the effect');
+            });
+
             it('controls a Fan', async () => {
                 const entity = await findEntity(harness, 'Fan', 'E2E Fan');
                 await waitForAckedState(harness, `${entity}.state`, val => val === false, 'to start off');
