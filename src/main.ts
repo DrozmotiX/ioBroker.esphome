@@ -1227,83 +1227,27 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
     }
 
     /**
-     * Traverses the json-object and provides all information for creating/updating states
+     * Publish device and entity metadata. Objects and nonempty arrays stay in their existing JSON-text states.
      *
-     * @param jObject Json-object to be added as states
-     * @param parent Defines the parent object in the state tree; default=root
-     * @param replaceName Steers if name from child should be used as name for structure element (channel); default=false
-     * @param replaceID Steers if ID from child should be used as ID for structure element (channel); default=false;
-     * @param state_expire expire time for the current setState in seconds; default is no expire
+     * @param data Device info or entity configuration
+     * @param parent Parent object ID
      */
-    async traverseJson(
-        jObject: any,
-        parent: string | null = null,
-        replaceName = false,
-        replaceID = false,
-        state_expire = 0,
-    ): Promise<void> {
-        let id = null;
-        let value = null;
-        let name = null;
-
+    async traverseJson(data: object, parent: string): Promise<void> {
         try {
-            for (const i in jObject) {
-                name = i;
-                if (!!jObject[i] && typeof jObject[i] === 'object' && jObject[i] === '[object Object]') {
-                    if (parent == null) {
-                        id = i;
-                        if (replaceName) {
-                            if (jObject[i].name) {
-                                name = jObject[i].name;
-                            }
-                        }
-                        if (replaceID) {
-                            if (jObject[i].id) {
-                                id = jObject[i].id;
-                            }
-                        }
-                    } else {
-                        id = `${parent}.${i}`;
-                        if (replaceName) {
-                            if (jObject[i].name) {
-                                name = jObject[i].name;
-                            }
-                        }
-                        if (replaceID) {
-                            if (jObject[i].id) {
-                                id = `${parent}.${jObject[i].id}`;
-                            }
-                        }
-                    }
-                    // Avoid channel creation for empty arrays/objects
-                    if (Object.keys(jObject[i]).length !== 0) {
-                        // console.log(`park`);
-                        await this.setObjectAsync(id, {
-                            type: 'channel',
-                            common: {
-                                name: name,
-                            },
-                            native: {},
-                        });
-                        await this.traverseJson(jObject[i], id, replaceName, replaceID, state_expire);
-                    } else {
-                        this.log.debug(`State ${id} received with empty array, ignore channel creation`);
-                    }
-                } else {
-                    value = jObject[i];
-                    if (parent == null) {
-                        id = i;
-                    } else {
-                        id = `${parent}.${i}`;
-                    }
-                    if (typeof jObject[i] == 'object') {
-                        value = JSON.stringify(value);
-                    }
-                    //avoid state creation if empty
-                    if (value !== '[]') {
-                        this.log.debug(`create id ${id} with value ${value} and name ${name}`);
-                        await this.stateSetCreate(id, name, value);
-                    }
+            for (const [name, entry] of Object.entries(data) as [string, unknown][]) {
+                const value = typeof entry === 'object' ? JSON.stringify(entry) : entry;
+                if (
+                    value !== undefined &&
+                    typeof value !== 'string' &&
+                    typeof value !== 'number' &&
+                    typeof value !== 'boolean'
+                ) {
+                    continue;
+                }
+                if (value !== '[]') {
+                    const id = `${parent}.${name}`;
+                    this.log.debug(`create id ${id} with value ${value} and name ${name}`);
+                    await this.stateSetCreate(id, name, value);
                 }
             }
         } catch (error) {
