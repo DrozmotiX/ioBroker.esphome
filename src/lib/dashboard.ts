@@ -970,7 +970,14 @@ class Dashboard {
     private async fetchAndCacheDashboardVersions(): Promise<string[]> {
         const cacheState = '_ESPHomeDashboard.versionCache';
         try {
-            const response = await fetch('https://api.github.com/repos/esphome/esphome/releases');
+            // GitHub Actions needs the runner's token to avoid anonymous rate limits on shared IPs.
+            // Repo checker E5049 flags every process.env access. This CI-only token read is intentional
+            // and leaves the shared process environment untouched in compact mode.
+            const token = process.env.GITHUB_ACTIONS === 'true' ? process.env.GITHUB_TOKEN?.trim() : undefined;
+            const response = await fetch(
+                'https://api.github.com/repos/esphome/esphome/releases',
+                token ? { headers: { Authorization: `Bearer ${token}` } } : undefined,
+            );
             if (!response.ok) {
                 const rateLimited =
                     response.status === 429 ||

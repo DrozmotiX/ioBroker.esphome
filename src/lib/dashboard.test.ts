@@ -167,13 +167,12 @@ describe('Dashboard version requests', () => {
 
     it('skips all version requests at disabled startup and loads each dropdown on demand', async () => {
         const urls: string[] = [];
-        globalThis.fetch = (input, options) => {
+        globalThis.fetch = input => {
             if (typeof input !== 'string') {
                 throw new Error('Expected a version lookup URL');
             }
             urls.push(input);
             if (input.includes('github.com')) {
-                expect(new Headers(options?.headers).has('Authorization')).to.equal(false);
                 return Promise.resolve(Response.json([{ name: '2026.11.0' }]));
             }
             return Promise.resolve(Response.json({ releases: { '12.3.0': [{}] } }));
@@ -208,6 +207,37 @@ describe('Dashboard version requests', () => {
             'https://pypi.org/pypi/pillow/json',
             'https://pypi.org/pypi/esphome-device-builder/json',
         ]);
+    });
+
+    it('uses the runner token only on GitHub Actions', async () => {
+        const { GITHUB_ACTIONS, GITHUB_TOKEN } = process.env;
+        const authorizations: (string | null)[] = [];
+        globalThis.fetch = (_input, options) => {
+            authorizations.push(new Headers(options?.headers).get('Authorization'));
+            return Promise.resolve(Response.json([{ name: '2026.11.0' }]));
+        };
+
+        try {
+            process.env.GITHUB_TOKEN = ' example-ci-token ';
+            for (const actions of ['false', 'true']) {
+                process.env.GITHUB_ACTIONS = actions;
+                const dashboard = new Dashboard(createAdapter(native, null, logs));
+                await dashboard.getDashboardVersionDropDown();
+            }
+        } finally {
+            if (GITHUB_ACTIONS === undefined) {
+                delete process.env.GITHUB_ACTIONS;
+            } else {
+                process.env.GITHUB_ACTIONS = GITHUB_ACTIONS;
+            }
+            if (GITHUB_TOKEN === undefined) {
+                delete process.env.GITHUB_TOKEN;
+            } else {
+                process.env.GITHUB_TOKEN = GITHUB_TOKEN;
+            }
+        }
+
+        expect(authorizations).to.deep.equal([null, 'Bearer example-ci-token']);
     });
 
     it('warns once when GitHub rate-limits startup and uses the last successful list', async () => {
