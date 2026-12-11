@@ -213,6 +213,37 @@ describe('Dashboard version requests', () => {
         ]);
     });
 
+    it('uses the runner token only on GitHub Actions', async () => {
+        const { GITHUB_ACTIONS, GITHUB_TOKEN } = process.env;
+        const authorizations: (string | null)[] = [];
+        globalThis.fetch = (_input, options) => {
+            authorizations.push(new Headers(options?.headers).get('Authorization'));
+            return Promise.resolve(Response.json([{ name: '2026.11.0' }]));
+        };
+
+        try {
+            process.env.GITHUB_TOKEN = ' example-ci-token ';
+            for (const actions of ['false', 'true']) {
+                process.env.GITHUB_ACTIONS = actions;
+                const dashboard = new Dashboard(createAdapter(native, null, logs));
+                await dashboard.getDashboardVersionDropDown();
+            }
+        } finally {
+            if (GITHUB_ACTIONS === undefined) {
+                delete process.env.GITHUB_ACTIONS;
+            } else {
+                process.env.GITHUB_ACTIONS = GITHUB_ACTIONS;
+            }
+            if (GITHUB_TOKEN === undefined) {
+                delete process.env.GITHUB_TOKEN;
+            } else {
+                process.env.GITHUB_TOKEN = GITHUB_TOKEN;
+            }
+        }
+
+        expect(authorizations).to.deep.equal([null, 'Bearer example-ci-token']);
+    });
+
     it('warns once when GitHub rate-limits startup and uses the last successful list', async () => {
         let githubRequests = 0;
         globalThis.fetch = input => {

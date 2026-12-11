@@ -1,7 +1,7 @@
 type NotificationAdapter = Pick<ioBroker.Adapter, 'clearTimeout' | 'registerNotification'> & {
     config: Pick<ioBroker.AdapterConfig, 'offlineNotifications' | 'offlineNotificationDelay'>;
     log: Pick<ioBroker.Adapter['log'], 'warn'>;
-    setTimeout(callback: () => void, delay: number): ioBroker.Timeout | undefined;
+    setTimeout: (callback: () => void, delay: number) => ioBroker.Timeout | undefined;
 };
 
 /** Registers an ioBroker notification when a previously online device stays offline. */

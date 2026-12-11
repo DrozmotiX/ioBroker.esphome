@@ -169,7 +169,7 @@ The user documentation answers the questions asked in the forum and in the issue
 
 ## Prerequisites
 
-    * NodeJS >= 22.12
+    * Node.js >= 22.19.0
     * API is activated in YAML
     * For admin tabs (optional)
         * ESPHome Dashboard IP is provided in instance settings
@@ -571,6 +571,7 @@ If you like my work, please consider a personal donation
 -->
 ### __WORK IN PROGRESS__
 
+- **CHANGED**: Node.js 22.19.0 or newer is required by the Docker plugin (#560).
 - (@SimonFischer04) **NEW**: The directory of the YAML files can be chosen in the advanced settings of the ESPHome Dashboard ("YAML directory"), e.g. the one of an existing ESPHome installation, by browsing the disk of the ioBroker host. The dashboard (with and without Docker) and the YAML file management use it, empty keeps `iobroker-data/esphome.<instance>`. The root of the file system, the ioBroker data directory, the directories above it and `iobroker-data/files` are refused, also through symbolic links. The container of the Docker Integration does not change the owners of files in a chosen directory, the ioBroker user needs read and write access to it, and the dashboard is not started otherwise. BackItUp does not back up a chosen directory (#548)
 - (@SimonFischer04) **ENHANCED**: Docker Integration: the dashboard in the container also gets the supplementary groups of the ioBroker user, so files and directories it may use through a group work in the container as well
 - (@SimonFischer04) **BREAKING**: Requires admin 8.3.11 or newer, the first version with the folder selection of the settings
