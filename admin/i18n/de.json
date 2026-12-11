@@ -1,5 +1,5 @@
 {
-    "Advanced": "Fortschrittlich",
+    "Advanced": "Erweitert",
     "Description": "Beschreibung",
     "Devices": "Geräte",
     "Discovery": "Erkennung",
@@ -51,7 +51,7 @@
     "lblConnectDetails-Line-3": "Die native API von ESPHome basiert auf einem benutzerdefinierten TCP-Protokoll unter Verwendung von Protokollpuffern.",
     "lblConnectIobroker": "ioBroker kommuniziert direkt über die native API statt über MQTT, um Ihnen das bestmögliche Erlebnis und die Unterstützung von Verschlüsselungsschlüsseln (empfohlen) anstelle von API/MQTT-Passwörtern zu bieten",
     "lblConnectionBehavior": "Verbindungsverhalten für bekannte Geräte",
-    "lblDashboardLink": "Gib hier nur die IP-Adresse oder den Hostnamen des Dashboards ein. Den Port stellst du separat unter „Fortschrittlich“ ein. Wenn ioBroker.web oder ein anderer Reverse-Proxy das Dashboard über HTTPS bereitstellt, gib dort unter „URL des ESPHome-Dashboards“ die vollständige https://-URL ein.",
+    "lblDashboardLink": "Gib hier nur die IP-Adresse oder den Hostnamen des Dashboards ein. Den Port stellst du separat unter „Erweitert“ ein. Wenn ioBroker.web oder ein anderer Reverse-Proxy das Dashboard über HTTPS bereitstellt, gib dort unter „URL des ESPHome-Dashboards“ die vollständige https://-URL ein.",
     "lblDeleteYamlButton": "Datei löschen",
     "lblDeviceBuilderVersion": "ESPHome Device Builder-Version",
     "lblDevicesTable": "Alle aktuellen (bekannten) Geräte und deren Verbindungsstatus",
