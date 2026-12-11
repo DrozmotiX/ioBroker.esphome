@@ -214,10 +214,13 @@ repository (`SimonFischer04/ioBroker.ble2`), part C is this adapter.
   connected:false or after it was allocated; with older firmware the first report after a connected:false. After every
   connected:false of a pending release the bridge asks for the slots (`SubscribeBluetoothConnectionsFreeRequest`).
   Releases come from disconnects the bridge sends, connections the device ends and attempts given up (`giveUp()`
-  disconnects those already sent). A connect to an address waits for its release (`released()`); a connected:false
-  while a connect waits is its failure only when the slot report shows the address free (old firmware: at once), so
-  a late duplicate confirmation is harmless. A disconnect is repeated only with that firmware and after
-  `TIMEOUTS_MS.disconnect`. Cleanup (`alive` = false, new epoch, `stop()`) closes the open connections and cancels
+  disconnects those already sent). A connect to an address waits for its release (`released()`). A disconnect is sent
+  once per release (every request brings its own connected:false and slot report, also for an address without
+  connection); only a connection completed after it (connected:true) makes the bridge send another. Slot reports
+  cannot be matched to a request, so while a connect waits a connected:false is its failure only in this order:
+  a report with the address allocated (the proxy reserves the slot when it takes the request), the false, then a
+  report with it free. A false and a report still queued from earlier come before the allocation and are ignored.
+  Old firmware: a connected:false is the failure at once. Cleanup (`alive` = false, new epoch, `stop()`) closes the open connections and cancels
   the attempts; a connection completed after its attempt was given up is disconnected when its answer arrives. Other
   releases only hold slots and are waited for at most `TIMEOUTS_MS.disconnect`. One `gatt:connect` (release and
   connect) ends after `CONNECT_DEADLINE_MS` (20 s, below the 25 s of ioBroker.ble2); with less than 2 s left no

@@ -915,34 +915,28 @@ describe('lib/bleGattBridge => BleGattBridge', () => {
             expect(await answer).to.deep.equal({ error: null, result: { mtu: 185 } });
         });
 
-        it('does not take a second, late confirmation for the answer to the next connect', async () => {
+        it('never repeats a disconnect, so no second false and slot report can come', async () => {
             await connectReported();
             const closed = command('gatt:disconnect', { gatewayId: 'proxy-og', address: DEVICE });
             adapter.expireTimeouts();
             await closed;
 
             client.sent.length = 0;
-            now += 5000;
+            now += 10000;
             const answer = connectAgain();
             await tick();
-            // Unconfirmed for 5 s: sent again, and the slots are asked for
-            expect(requests()).to.deep.equal([[DEVICE_ADDRESS, DISCONNECT]]);
-            // The first disconnect is confirmed and the slot reported free
+            // Only the slots are asked for, the disconnect is not sent again
+            expect(requests()).to.deep.equal([]);
+            expect(client.sentOf('SubscribeBluetoothConnectionsFreeRequest')).to.have.length(1);
             client.closed(DEVICE_ADDRESS);
             await tick();
-            expect(requests().at(-1)).to.deep.equal([DEVICE_ADDRESS, CONNECT]);
-
-            // The late confirmation of the repeated disconnect: the slot report shows the slot of this connect in use
-            client.sent.length = 0;
-            client.connectionResponse(DEVICE_ADDRESS, false);
-            expect(client.sentOf('SubscribeBluetoothConnectionsFreeRequest')).to.have.length(1);
+            expect(requests()).to.deep.equal([[DEVICE_ADDRESS, CONNECT]]);
             client.slots(2, 3, [DEVICE_ADDRESS]);
-            await tick();
             client.connectionResponse(DEVICE_ADDRESS, true, 185);
             expect(await answer).to.deep.equal({ error: null, result: { mtu: 185 } });
         });
 
-        it('takes connected:false for a failed connect when the slot report shows the slot free', async () => {
+        it('ignores a false and a free slot report still queued from earlier, before the connect was taken', async () => {
             await connectReported();
             const closed = command('gatt:disconnect', { gatewayId: 'proxy-og', address: DEVICE });
             client.closed(DEVICE_ADDRESS);
@@ -950,6 +944,26 @@ describe('lib/bleGattBridge => BleGattBridge', () => {
 
             const answer = connectAgain();
             await tick();
+            expect(requests().at(-1)).to.deep.equal([DEVICE_ADDRESS, CONNECT]);
+            // An old false and free report arrive after the connect was sent, before the proxy took it
+            client.connectionResponse(DEVICE_ADDRESS, false);
+            client.slots(3, 3);
+            await tick();
+            // Then the proxy reserves the slot for this connect, and it succeeds
+            client.slots(2, 3, [DEVICE_ADDRESS]);
+            client.connectionResponse(DEVICE_ADDRESS, true, 185);
+            expect(await answer).to.deep.equal({ error: null, result: { mtu: 185 } });
+        });
+
+        it('takes connected:false for a failed connect after the allocation, once the slot is reported free', async () => {
+            await connectReported();
+            const closed = command('gatt:disconnect', { gatewayId: 'proxy-og', address: DEVICE });
+            client.closed(DEVICE_ADDRESS);
+            await closed;
+
+            const answer = connectAgain();
+            await tick();
+            client.slots(2, 3, [DEVICE_ADDRESS]);
             client.connectionResponse(DEVICE_ADDRESS, false, 0, 133);
             client.slots(3, 3);
             const result = await answer;

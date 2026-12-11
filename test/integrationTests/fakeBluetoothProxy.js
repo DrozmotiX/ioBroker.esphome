@@ -272,7 +272,14 @@ class FakeBluetoothProxy {
                 if (this.nextConnectError) {
                     const error = this.nextConnectError;
                     this.nextConnectError = 0;
+                    // Like ESPHome: the slot is reserved when the request is taken, then freed with the failure
+                    this.bleConnections.add(address);
+                    this.freeSlots--;
+                    this.sendSlots(socket);
+                    this.bleConnections.delete(address);
+                    this.freeSlots++;
                     this.send(socket, this.connectionResponse(address, false, 0, error));
+                    this.sendSlots(socket);
                 } else {
                     // Like ESPHome: the slot is reported in use when the connect starts
                     this.bleConnections.add(address);

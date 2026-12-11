@@ -572,9 +572,10 @@ export class BleGattBridge {
     }
 
     /**
-     * Sends the request to disconnect; the address is released once the proxy reports its slot free. A disconnect
-     * already sent is sent again only with force, or after TIMEOUTS_MS.disconnect when the firmware reports its
-     * slots: every request brings its own connected:false, and only the slot report tells which one is the last.
+     * Sends the request to disconnect; the address is released once the proxy reports its slot free. A disconnect is
+     * sent once per release: every request brings its own connected:false and slot report (also for an address
+     * without connection), and a late pair could arrive in the middle of the next connect. Only force sends it again,
+     * when something happened after the first one (a connection completed after it), so its answers come later.
      *
      * @param proxy - The proxy
      * @param address - Address of the BLE device
@@ -583,15 +584,10 @@ export class BleGattBridge {
      */
     private sendDisconnect(proxy: ProxyState, address: number, force = false): Release {
         const release = this.release(proxy, address);
-        const now = this.now();
-        if (
-            !force &&
-            release.disconnectSentAt !== undefined &&
-            (!proxy.reportsAllocated || now - release.disconnectSentAt < TIMEOUTS_MS.disconnect)
-        ) {
+        if (!force && release.disconnectSentAt !== undefined) {
             return release;
         }
-        release.disconnectSentAt = now;
+        release.disconnectSentAt = this.now();
         try {
             proxy.client.connection.sendMessage(
                 new pb.BluetoothDeviceRequest([
@@ -658,7 +654,7 @@ export class BleGattBridge {
 
     /**
      * Waits until the proxy reports the slot of an address free. With firmware that reports its slots, it asks for
-     * them again from time to time and repeats a disconnect it sent that is still not done.
+     * them from time to time; a disconnect is not repeated (see sendDisconnect()).
      *
      * @param proxy - The proxy
      * @param address - Address of the BLE device
@@ -682,9 +678,6 @@ export class BleGattBridge {
                 return false;
             }
             if (proxy.reportsAllocated) {
-                if (release.disconnectSentAt !== undefined) {
-                    this.sendDisconnect(proxy, address);
-                }
                 this.requestSlots(proxy);
             }
             await this.within(release.done, Math.min(left, TIMEOUTS_MS.disconnect));
@@ -1134,9 +1127,11 @@ export class BleGattBridge {
     }
 
     /**
-     * Sends the connect request and waits for its answer. connected:true is the answer. A connected:false is the answer
-     * only if the firmware does not report its slots, or if the slot report asked for afterwards shows the address
-     * free: a late connected:false about the earlier connection leaves the slot of this attempt allocated.
+     * Sends the connect request and waits for its answer. connected:true is the answer. With firmware that reports its
+     * slots, a connected:false is the answer only in this order: a slot report with the address allocated (the proxy
+     * reserves the slot when it takes the request), the false, then a report with the address free. Slot reports
+     * cannot be told apart, so a false and a free report that were still queued from earlier come before the
+     * allocation and do not count. Without the list, a connected:false is the answer at once.
      *
      * @param proxy - The proxy
      * @param command - The command
@@ -1150,8 +1145,14 @@ export class BleGattBridge {
         timeoutMs: number,
     ): Promise<ApiMessage> {
         return new Promise<ApiMessage>((resolve, reject) => {
-            const state: { timer: unknown; failure?: ApiMessage; abort?: (error: GatewayError) => void } = {
+            const state: {
+                timer: unknown;
+                failure?: ApiMessage;
+                allocated: boolean;
+                abort?: (error: GatewayError) => void;
+            } = {
                 timer: undefined,
+                allocated: false,
             };
             const finish = (settle: () => void): void => {
                 this.adapter.clearTimeout(state.timer);
@@ -1181,13 +1182,23 @@ export class BleGattBridge {
                     finish(() => resolve(message));
                     return;
                 }
+                if (!state.allocated) {
+                    // Before the proxy reserved the slot for this request: queued from earlier
+                    this.adapter.log.debug(
+                        `${proxy.gatewayId}: connected:false for ${command.mac} before the connect was taken, ignored`,
+                    );
+                    return;
+                }
                 state.failure = message;
                 this.requestSlots(proxy);
             };
             attempt.onSlots = () => {
+                if (proxy.allocated.has(command.address)) {
+                    state.allocated = true;
+                    return;
+                }
                 const failure = state.failure;
-                state.failure = undefined;
-                if (failure && !proxy.allocated.has(command.address)) {
+                if (failure) {
                     finish(() => resolve(failure));
                 }
             };
