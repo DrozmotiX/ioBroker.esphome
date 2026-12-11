@@ -245,6 +245,26 @@
 							"default": 1,
 							"label": "lblPingAttempts",
 							"help": "hlpPingAttempts"
+						},
+
+						"offlineNotifications": {
+							"newLine": true,
+							"type": "checkbox",
+							"xs": 12,
+							"sm": 8,
+							"label": "lblOfflineNotifications",
+							"help": "hlpOfflineNotifications"
+						},
+
+						"offlineNotificationDelay": {
+							"type": "number",
+							"xs": 12,
+							"sm": 4,
+							"min": 1,
+							"max": 3600,
+							"default": 120,
+							"hidden": "!data.offlineNotifications",
+							"label": "lblOfflineNotificationDelay"
 						}
 					}
 				}

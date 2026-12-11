@@ -193,6 +193,8 @@
     "PillowVersion": "Auto Detect",
     "DeviceBuilderVersion": "Auto Detect",
     "PythonVersion": "3.13.2",
+    "offlineNotifications": false,
+    "offlineNotificationDelay": 120,
     "reconnectInterval": 30,
     "pingInterval": 5,
     "pingAttempts": 1,
@@ -221,6 +223,71 @@
     "ESPHomeDashboardPassword"
   ],
   "objects": [],
+  "notifications": [
+    {
+      "scope": "esphome",
+      "name": {
+        "en": "ESPHome notifications",
+        "de": "ESPHome-Benachrichtigungen",
+        "ru": "Уведомления ESPHome",
+        "pt": "Notificações do ESPHome",
+        "nl": "ESPHome-meldingen",
+        "fr": "Notifications ESPHome",
+        "it": "Notifiche ESPHome",
+        "es": "Notificaciones de ESPHome",
+        "pl": "Powiadomienia ESPHome",
+        "uk": "Сповіщення ESPHome",
+        "zh-cn": "ESPHome 通知"
+      },
+      "description": {
+        "en": "ESPHome device connection notifications",
+        "de": "Benachrichtigungen zum Verbindungsstatus von ESPHome-Geräten",
+        "ru": "Уведомления о подключении устройств ESPHome",
+        "pt": "Notificações de conexão de dispositivos ESPHome",
+        "nl": "Verbindingsmeldingen voor ESPHome-apparaten",
+        "fr": "Notifications de connexion des appareils ESPHome",
+        "it": "Notifiche di connessione dei dispositivi ESPHome",
+        "es": "Notificaciones de conexión de dispositivos ESPHome",
+        "pl": "Powiadomienia o połączeniu urządzeń ESPHome",
+        "uk": "Сповіщення про підключення пристроїв ESPHome",
+        "zh-cn": "ESPHome 设备连接通知"
+      },
+      "categories": [
+        {
+          "category": "deviceOffline",
+          "name": {
+            "en": "ESPHome device offline",
+            "de": "ESPHome-Gerät offline",
+            "ru": "Устройство ESPHome недоступно",
+            "pt": "Dispositivo ESPHome offline",
+            "nl": "ESPHome-apparaat offline",
+            "fr": "Appareil ESPHome hors ligne",
+            "it": "Dispositivo ESPHome offline",
+            "es": "Dispositivo ESPHome sin conexión",
+            "pl": "Urządzenie ESPHome offline",
+            "uk": "Пристрій ESPHome недоступний",
+            "zh-cn": "ESPHome 设备离线"
+          },
+          "description": {
+            "en": "Sends one ioBroker notification when a device that was online stays offline for the configured delay.",
+            "de": "Sendet eine ioBroker-Benachrichtigung, wenn ein zuvor erreichbares Gerät für die eingestellte Dauer offline bleibt.",
+            "ru": "Отправляет одно уведомление ioBroker, если ранее подключённое устройство остаётся недоступным в течение указанного времени.",
+            "pt": "Envia uma notificação do ioBroker quando um dispositivo que estava online permanece offline pelo tempo configurado.",
+            "nl": "Stuurt één ioBroker-melding wanneer een apparaat dat online was gedurende de ingestelde tijd offline blijft.",
+            "fr": "Envoie une notification ioBroker quand un appareil qui était en ligne reste hors ligne pendant la durée configurée.",
+            "it": "Invia una notifica ioBroker quando un dispositivo che era online rimane offline per il tempo impostato.",
+            "es": "Envía una notificación de ioBroker cuando un dispositivo que estaba conectado permanece sin conexión durante el tiempo configurado.",
+            "pl": "Wysyła jedno powiadomienie ioBroker, gdy wcześniej dostępne urządzenie pozostaje offline przez ustawiony czas.",
+            "uk": "Надсилає одне сповіщення ioBroker, якщо раніше під’єднаний пристрій залишається недоступним протягом заданого часу.",
+            "zh-cn": "先前在线的设备在设定时间内持续离线时，发送一条 ioBroker 通知。"
+          },
+          "severity": "notify",
+          "regex": [],
+          "limit": 100
+        }
+      ]
+    }
+  ],
   "instanceObjects": [
     {
       "_id": "info",

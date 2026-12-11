@@ -13,6 +13,10 @@ declare global {
         interface AdapterConfig extends _AdapterConfig {
             // Do not enter anything here!
         }
+
+        interface NotificationScopes {
+            esphome: 'deviceOffline';
+        }
     }
 }
 
