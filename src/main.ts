@@ -26,6 +26,7 @@ import {
 import { BleForwarder, bleTargetInstance } from './lib/bleForwarder';
 import { BleGattBridge } from './lib/bleGattBridge';
 import Dashboard from './lib/dashboard';
+import { normalizeDeviceAddress, normalizeDeviceMac } from './lib/dashboardDeviceImport';
 import { discoveryOptions } from './lib/discoveryOptions';
 import EsphomeDeviceManagement, {
     type DeviceActionResult,
@@ -143,7 +144,7 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
         this.yamlFileManager = new YamlFileManager(this);
 
         // Initialize ESPHome Dashboard handling
-        this.dashboard = new Dashboard(this);
+        this.dashboard = new Dashboard(this, () => this.deviceManagement.refreshDeviceList());
 
         // Disabled until the settings are known, see onReady()
         this.bleForwarder = new BleForwarder(this, null);
@@ -340,6 +341,18 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                 // The IPv6 address only for devices announcing no IPv4 address
                 const address = message.address || message.address6;
                 this.log.debug(`ESPHome Device found on ${address} | ${JSON.stringify(message)}`);
+                const known = address ? clientDetails[address] : undefined;
+                const mac = normalizeDeviceMac(message.mac);
+                if (
+                    known &&
+                    message.host &&
+                    known.discoveryHostName !== message.host &&
+                    mac &&
+                    mac === normalizeDeviceMac(known.mac)
+                ) {
+                    known.discoveryHostName = message.host;
+                    void this.deviceManagement.refreshDeviceList();
+                }
                 if (
                     address &&
                     !excludedIP.includes(address) &&
@@ -363,6 +376,7 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                             .toUpperCase()
                             .replace(/(.{2})(?=.)/g, '$1:'),
                         deviceFriendlyName: message.friendly_name ? message.friendly_name : message.host,
+                        hostName: message.host,
                     };
                     void this.deviceManagement.refreshDeviceList();
                 }
@@ -376,8 +390,9 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
      * Handle Socket connections
      *
      * @param host IP address of a device
+     * @param fromDashboard Whether to verify the device's MAC before completing a new import
      */
-    connectDevices(host: string): void {
+    connectDevices(host: string, fromDashboard = false): void {
         try {
             this.log.info(`Try to connect to ${host}`);
 
@@ -423,14 +438,20 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
             // interval setting until clientDetails[host].client.disconnect() is called
             clientDetails[host].client = new Client(clientSettings);
             let unreadableFrameLogged = false;
+            let rejectedDuplicate = false;
+            let checkingDashboardImport = fromDashboard;
 
             // Listen for the BLE advertisements a Bluetooth proxy receives (if they are forwarded)
             this.bleForwarder.attach(host, clientDetails[host].client);
 
             // Connection listener
             clientDetails[host].client.on('connected', async () => {
+                unreadableFrameLogged = false;
+                // A dashboard import is only connected once DeviceInfo confirms it is a new device.
+                if (checkingDashboardImport || rejectedDuplicate) {
+                    return;
+                }
                 try {
-                    unreadableFrameLogged = false;
                     await this.updateConnectionStatus(host, true, false, 'Connected', false);
 
                     this.log.info(`ESPHome client ${host} connected`);
@@ -440,15 +461,20 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                     clientDetails[host].connectionDestroyedLogged = false;
 
                     // Answer a pending add / modify request of the device manager
-                    this.deviceManagement.onConnectResult(host, {
-                        result: 'OK - Device successfully connected, initializing configuration',
-                    });
+                    if (!fromDashboard) {
+                        this.deviceManagement.onConnectResult(host, {
+                            result: 'OK - Device successfully connected, initializing configuration',
+                        });
+                    }
                 } catch (e) {
                     this.log.error(`connection error ${String(e)}`);
                 }
             });
 
             clientDetails[host].client.on('disconnected', async () => {
+                if (rejectedDuplicate) {
+                    return;
+                }
                 try {
                     this.bleForwarder.disconnected(host);
                     this.bleGattBridge.disconnected(host);
@@ -494,6 +520,9 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
             });
 
             clientDetails[host].client.on('initialized', async () => {
+                if (rejectedDuplicate) {
+                    return;
+                }
                 this.log.info(`ESPHome  client ${clientDetails[host].deviceFriendlyName} on ip ${host} initialized`);
                 clientDetails[host].initialized = true;
                 clientDetails[host].connectStatus = 'initialized';
@@ -524,7 +553,31 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
 
             // Handle device information when connected or information updated
             clientDetails[host].client.on('deviceInfo', async deviceInfo => {
+                if (rejectedDuplicate) {
+                    return;
+                }
                 try {
+                    if (checkingDashboardImport) {
+                        const mac = normalizeDeviceMac(deviceInfo.macAddress);
+                        const duplicate =
+                            mac &&
+                            Object.entries(clientDetails).some(
+                                ([otherHost, device]) => otherHost !== host && normalizeDeviceMac(device.mac) === mac,
+                            );
+                        // A dashboard hostname can point at an already adopted device. Stop before writing its objects.
+                        if (duplicate) {
+                            rejectedDuplicate = true;
+                            const client = clientDetails[host].client;
+                            delete clientDetails[host];
+                            this.bleForwarder.detach(host);
+                            this.deviceManagement.onConnectResult(host, {
+                                error: 'This device is no longer available to import',
+                            });
+                            client?.disconnect();
+                            await this.updateConnectionState();
+                            return;
+                        }
+                    }
                     this.log.info(`ESPHome Device info received for ${deviceInfo.name}`);
                     this.log.debug(`DeviceData: ${JSON.stringify(deviceInfo)}`);
 
@@ -565,6 +618,14 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                             encryptionKeyUsed: clientDetails[host].encryptionKeyUsed,
                         },
                     });
+                    if (checkingDashboardImport) {
+                        checkingDashboardImport = false;
+                        delete warnMessages[host];
+                        clientDetails[host].connectionDestroyedLogged = false;
+                        this.deviceManagement.onConnectResult(host, {
+                            result: 'OK - Device successfully connected, initializing configuration',
+                        });
+                    }
 
                     // Create info channel explicitly with proper type
                     await this.extendObjectAsync(`${deviceName}.info`, {
@@ -600,6 +661,9 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
 
             // Initialise data for states
             clientDetails[host].client.on('newEntity', async entity => {
+                if (rejectedDuplicate) {
+                    return;
+                }
                 this.log.debug(`EntityData: ${JSON.stringify(entity.config)}`);
                 try {
                     // Store relevant information into memory object
@@ -889,6 +953,9 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
 
             // Connection data handler
             clientDetails[host].client.on('error', async error => {
+                if (rejectedDuplicate) {
+                    return;
+                }
                 try {
                     // English text, translated by the device manager when it shows it (src/i18n), %s is the host
                     let optimisedError = error.message;
@@ -1682,12 +1749,20 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
      * @param ip - IP address or host name of the device
      * @param apiPassword - API password, empty if not used
      * @param encryptionKey - Encryption key, empty if not used
+     * @param fromDashboard - Whether this operation must only add a new device
      */
     async addOrUpdateDevice(
         ip: string,
         apiPassword: string | undefined,
         encryptionKey: string | undefined,
+        fromDashboard = false,
     ): Promise<void> {
+        if (
+            fromDashboard &&
+            Object.keys(clientDetails).some(host => normalizeDeviceAddress(host) === normalizeDeviceAddress(ip))
+        ) {
+            throw new Error('This device is no longer available to import');
+        }
         const password = apiPassword || '';
         const encryptionKeyUsed = !!encryptionKey;
 
@@ -1700,8 +1775,9 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                 this.encrypt(password),
                 encryptionKeyUsed ? this.encrypt(encryptionKey) : null,
             );
+            clientDetails[ip].discoveryHostName = newlyDiscoveredClient[ip]?.hostName;
             delete newlyDiscoveredClient[ip];
-            this.connectDevices(ip);
+            this.connectDevices(ip, fromDashboard);
         };
 
         // Store client details in memory and try to connect

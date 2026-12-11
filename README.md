@@ -69,7 +69,7 @@ The Dashboard IP setting in the adapter configuration serves different purposes:
 
 **Dashboard tab:** The integrated dashboard needs some time to start, installing ESPHome takes several minutes on the first start or after a version change. Until it answers, the tab shows a hint and the start log instead of an empty page and then switches to the dashboard by itself, there is no need to reload the page or restart the instance (admin 8.0.12 or newer).
 
-**Note:** You can use this adapter to control ESPHome devices without configuring the Dashboard IP. The Dashboard IP is only needed if you want to integrate the ESPHome Dashboard interface into ioBroker's admin panel.
+The address also supplies the external dashboard URL for device import. The built-in dashboard is reached locally by the adapter. You can add and control devices manually with the dashboard settings empty.
 
 ### Do I need the ESPHome Dashboard to use this adapter?
 
@@ -85,25 +85,16 @@ The adapter works independently and only requires devices with ESPHome API enabl
 
 1. **Ensure ESPHome API is enabled** in your device's YAML configuration (see Prerequisites section)
 2. **Open the adapter's device tab** in ioBroker Admin (adapter must be running)
-3. **Add devices manually:** Enter device IP address and authentication credentials
-4. **Automatic discovery:** Use the autodiscovery feature if enabled in adapter settings
+3. Use **Import** on a card under **Configured in the ESPHome Dashboard** to use the device address and credentials from the dashboard.
+4. You can also use **Add** on an mDNS-discovered device, or **Add device** to enter the address and credentials manually.
 
 The adapter will establish a connection and create all necessary ioBroker objects for device control.
 
 ### I configured a device in the ESPHome Dashboard, but it doesn't show up in the adapter
 
-**Important:** The adapter and dashboard are completely separate components with no automatic integration. The adapter can optionally install (and start) the dashboard for you, just for convenience. Again, this does not mean there is any integration between them.
-
-- **Dashboard:** Used for creating/editing YAML configs, compiling firmware, and flashing devices
-- **Adapter:** Used for controlling devices and synchronizing their state with ioBroker
-
-**To make a dashboard-configured device work with the adapter:**
-
-1. Flash the device with the configuration from the dashboard (ensure ESPHome API is enabled in YAML)
-2. Manually add the device in the adapter settings (device tab). Enter IP/hostname and encryption key (recommended) or password (legacy, only ESPHome versions before 2026.1)
-3. The adapter will then connect to the device via ESPHome's native API
-
-**Note:** Future tighter integration between dashboard and adapter may be implemented (see issue #228), but currently they operate independently.
+1. Flash the device with its dashboard configuration and enable the native API in the YAML.
+2. Open **Devices** and refresh the list. Choose **Import** on the device's card in **Configured in the ESPHome Dashboard**.
+3. For an external dashboard, use a dashboard URL that the ioBroker host can reach. If the dashboard requires a login, enter its username and password under **ESPHome Dashboard → Advanced**.
 
 ### I configured a device in the adapter, but it doesn't show up in the dashboard
 
@@ -360,6 +351,9 @@ sensor:
       the adapter connects and reports whether the connection succeeded
     - Discovered devices that are not added yet have a grey header and are marked "Not added" instead of
       showing a connection status. They are added with their "Add" button, the IP address is filled in already
+- Import from the ESPHome Dashboard
+    - Open a card under **Configured in the ESPHome Dashboard** and select **Import**. The adapter reads the native API credentials from the selected device's YAML through the dashboard.
+    - A device found by both the dashboard and mDNS appears on one card when the addresses or MAC match.
 - Change connection settings
     - Enter new credentials, leave both fields empty to keep the current ones
     - When an encryption Key is provided, API-Password is ignored, please ensure proper YAML configuration!

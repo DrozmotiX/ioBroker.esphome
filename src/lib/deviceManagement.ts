@@ -13,6 +13,16 @@ import {
     type InstanceDetails,
     type JsonFormSchema,
 } from '@iobroker/dm-utils';
+import { getConfig, getDevices, isDashboardApiError } from './dashboardApi';
+import {
+    dashboardCandidate,
+    dashboardConnection,
+    dashboardDeviceCredentials,
+    type DashboardCandidate,
+    type DashboardDeviceCredentials,
+    normalizeDeviceAddress,
+    normalizeDeviceMac,
+} from './dashboardDeviceImport';
 import type ClientDetails from './helpers';
 
 /** Device found by the MDNS discovery that is not adopted yet */
@@ -23,6 +33,12 @@ export interface DiscoveredDevice {
     mac: string;
     /** Friendly name announced by the device, or its host name */
     deviceFriendlyName: string;
+    /** Host name announced by mDNS, used to match the dashboard's address */
+    hostName?: string;
+}
+
+interface DashboardCard extends DashboardCandidate {
+    discovered?: DiscoveredDevice;
 }
 
 /** Outcome of adding, updating or deleting a device, as also answered to the admin page */
@@ -52,7 +68,12 @@ export interface EsphomeDeviceSource {
      * Add a new device or reconnect a known one with new credentials.
      * The adapter reports the outcome of the connection attempt with onConnectResult().
      */
-    addOrUpdateDevice(ip: string, apiPassword: string | undefined, encryptionKey: string | undefined): Promise<void>;
+    addOrUpdateDevice(
+        ip: string,
+        apiPassword: string | undefined,
+        encryptionKey: string | undefined,
+        fromDashboard?: boolean,
+    ): Promise<void>;
     /** Disconnect a device and delete all its objects */
     removeDevice(ip: string): Promise<DeviceActionResult>;
 }
@@ -64,12 +85,29 @@ const NOT_INITIALIZED = 'Initialisation needed';
 
 /** State the device manager watches for updates pushed by the adapter */
 const COMMUNICATION_STATE = 'info.deviceManager';
+const DASHBOARD_IMPORT_STATUS = 'info.dashboardDeviceImport';
 
 /** Card header color of discovered devices, added devices use the default (secondary) color */
 const DISCOVERED_COLOR = '#9e9e9e';
+const DASHBOARD_COLOR = '#4d6c86';
 
 /** How long the add / edit dialog waits for the first connection result */
 const CONNECT_TIMEOUT = 30_000;
+const DASHBOARD_LIST_TIMEOUT = 3_000;
+const DASHBOARD_CONFIG_TIMEOUT = 15_000;
+
+type DashboardImportStatus = '' | 'unavailable' | 'authentication';
+
+/**
+ * Classify dashboard errors without exposing the URL, request credentials or response body.
+ *
+ * @param error - Error from the dashboard HTTP client
+ */
+function dashboardError(error: unknown): Exclude<DashboardImportStatus, ''> {
+    return isDashboardApiError(error) && (error.status === 401 || error.status === 403)
+        ? 'authentication'
+        : 'unavailable';
+}
 
 /**
  * Text in all languages (src/i18n, the English text is the key), filling every %s with the next argument.
@@ -122,6 +160,12 @@ export default class EsphomeDeviceManagement extends DeviceManagement<EsphomeAda
     private readonly translationsLoaded: Promise<void>;
     /** Open add / edit dialogs waiting for the first connection result of a device, by IP */
     private readonly pendingConnects: Record<string, (response: DeviceActionResult) => void> = {};
+    /** Dashboard entries last shown by loadDevices(), by device manager ID */
+    private readonly dashboardCards = new Map<string, DashboardCard>();
+    /** Share an in-flight lookup when mDNS or multiple admin clients reload the list together. */
+    private dashboardLookup?: Promise<DashboardCandidate[]>;
+    private dashboardStatus?: DashboardImportStatus;
+    private readonly importing = new Set<string>();
 
     /**
      * Listens for "dm:" messages right away, create it before onReady() awaits anything,
@@ -163,6 +207,29 @@ export default class EsphomeDeviceManagement extends DeviceManagement<EsphomeAda
             apiVersion: 'v3',
             communicationStateId: COMMUNICATION_STATE,
             identifierLabel: I18n.getTranslatedObject('IP address or host name'),
+            indicators: dashboardConnection(this.adapter.config).url
+                ? [
+                      {
+                          id: 'dashboard-import-status',
+                          value: { stateId: `${this.adapter.namespace}.${DASHBOARD_IMPORT_STATUS}` },
+                          hideIfEmpty: true,
+                          levels: [
+                              {
+                                  value: 'unavailable',
+                                  icon: 'warning',
+                                  color: 'warning',
+                                  text: I18n.getTranslatedObject('Cannot load devices from the ESPHome Dashboard'),
+                              },
+                              {
+                                  value: 'authentication',
+                                  icon: 'warning',
+                                  color: 'warning',
+                                  text: I18n.getTranslatedObject('ESPHome Dashboard authentication failed'),
+                              },
+                          ],
+                      },
+                  ]
+                : undefined,
             actions: [
                 {
                     id: 'add',
@@ -177,20 +244,93 @@ export default class EsphomeDeviceManagement extends DeviceManagement<EsphomeAda
 
     protected override async loadDevices(context: DeviceLoadContext<string>): Promise<void> {
         await this.translationsLoaded;
+        this.dashboardLookup ??= this.fetchDashboardDevices().finally(() => {
+            this.dashboardLookup = undefined;
+        });
+        const dashboardDevices = await this.dashboardLookup;
         const known = this.adapter.knownDevices();
-        const discovered = Object.values(this.adapter.discoveredDevices()).filter(device => !known[device.ip]);
-        context.setTotalDevices(Object.keys(known).length + discovered.length);
+        const discovered = Object.values(this.adapter.discoveredDevices());
+        const dashboardDiscoveredIps = new Set<string>();
+        const seenAddresses = new Set<string>();
+        const seenMacs = new Set<string>();
+        this.dashboardCards.clear();
+        for (const device of dashboardDevices) {
+            const id = `dashboard:${device.configuration}`;
+            const dashboardAddress = device.address && normalizeDeviceAddress(device.address);
+            const matches = discovered.filter(entry => {
+                const mac = normalizeDeviceMac(entry.mac);
+                if (device.mac && mac) {
+                    return device.mac === mac;
+                }
+                return (
+                    !!dashboardAddress &&
+                    [entry.ip, entry.hostName].some(
+                        address => address && normalizeDeviceAddress(address) === dashboardAddress,
+                    )
+                );
+            });
+            const first = matches[0];
+            const firstMac = normalizeDeviceMac(first?.mac);
+            const matchingDiscovery =
+                matches.find(entry => normalizeDeviceAddress(entry.ip) === dashboardAddress) ??
+                (matches.length === 1 ||
+                (firstMac && matches.every(entry => normalizeDeviceMac(entry.mac) === firstMac))
+                    ? first
+                    : undefined);
+            const address = matchingDiscovery?.ip ?? device.address;
+            const mac = normalizeDeviceMac(matchingDiscovery?.mac) ?? device.mac;
+            const addressKey = address && normalizeDeviceAddress(address);
+            if (
+                this.dashboardCards.has(id) ||
+                (addressKey && seenAddresses.has(addressKey)) ||
+                (mac && seenMacs.has(mac)) ||
+                this.isKnownDevice(address, mac) ||
+                this.isKnownDevice(device.address)
+            ) {
+                continue;
+            }
+            this.dashboardCards.set(id, { ...device, address, mac, discovered: matchingDiscovery });
+            if (addressKey) {
+                seenAddresses.add(addressKey);
+            }
+            if (mac) {
+                seenMacs.add(mac);
+            }
+            if (matchingDiscovery) {
+                dashboardDiscoveredIps.add(matchingDiscovery.ip);
+            }
+        }
+        const mdnsOnly = discovered.filter(
+            device =>
+                !dashboardDiscoveredIps.has(device.ip) &&
+                !seenMacs.has(normalizeDeviceMac(device.mac) ?? '') &&
+                !this.isKnownDevice(device.ip, normalizeDeviceMac(device.mac)) &&
+                !this.isKnownDevice(device.hostName),
+        );
+        context.setTotalDevices(Object.keys(known).length + mdnsOnly.length + this.dashboardCards.size);
 
         for (const [ip, device] of Object.entries(known)) {
             context.addDevice(this.knownDeviceInfo(ip, device));
         }
-        for (const device of discovered) {
+        for (const device of mdnsOnly) {
             context.addDevice(this.discoveredDeviceInfo(device));
+        }
+        for (const [id, device] of this.dashboardCards) {
+            context.addDevice(this.dashboardDeviceInfo(id, device));
         }
     }
 
     protected override async getDeviceDetails(ip: string): Promise<DeviceDetails<string> | { error: string }> {
         await this.translationsLoaded;
+        const dashboard = this.dashboardCards.get(ip);
+        if (dashboard) {
+            return this.details(ip, {
+                name: ['Name', dashboard.name],
+                ip: ['IP address or host name', dashboard.address],
+                mac: ['MAC address', dashboard.mac],
+                configuration: ['File name', dashboard.configuration],
+            });
+        }
         const device = this.adapter.knownDevices()[ip];
         if (!device) {
             const discovered = this.adapter.discoveredDevices()[ip];
@@ -369,30 +509,225 @@ export default class EsphomeDeviceManagement extends DeviceManagement<EsphomeAda
     }
 
     /**
+     * List the configured entries from the dashboard and report outages in the device manager toolbar.
+     *
+     * @returns Dashboard metadata available for adoption
+     */
+    private async fetchDashboardDevices(): Promise<DashboardCandidate[]> {
+        const { url, authorization } = dashboardConnection(this.adapter.config);
+        if (!url) {
+            return [];
+        }
+        let status: DashboardImportStatus = '';
+        let devices: DashboardCandidate[] = [];
+        try {
+            const response = await getDevices(url, { authorization, timeoutMs: DASHBOARD_LIST_TIMEOUT });
+            if (!Array.isArray(response?.configured)) {
+                throw new Error('ESPHome Dashboard device list is missing');
+            }
+            devices = response.configured.map(dashboardCandidate).filter(device => device !== undefined);
+        } catch (error) {
+            status = dashboardError(error);
+        }
+        if (status !== this.dashboardStatus) {
+            this.dashboardStatus = status;
+            await this.adapter.setStateAsync(DASHBOARD_IMPORT_STATUS, { val: status, ack: true }).catch(() => {
+                this.dashboardStatus = undefined;
+            });
+        }
+        return devices;
+    }
+
+    /**
+     * Compare available addresses and MACs against adopted devices.
+     *
+     * @param address - Address or DNS name of the candidate
+     * @param mac - Normalized MAC address of the candidate
+     */
+    private isKnownDevice(address?: string, mac?: string): boolean {
+        const key = address && normalizeDeviceAddress(address);
+        return Object.entries(this.adapter.knownDevices()).some(
+            ([host, device]) =>
+                (key &&
+                    (key === normalizeDeviceAddress(host) ||
+                        (device.discoveryHostName && key === normalizeDeviceAddress(device.discoveryHostName)))) ||
+                (mac && mac === normalizeDeviceMac(device.mac)),
+        );
+    }
+
+    /**
+     * Device manager card of an ESPHome Dashboard entry waiting to be added.
+     *
+     * @param id - Stable device manager ID based on the configuration filename
+     * @param device - Dashboard metadata and any matching mDNS advertisement
+     */
+    private dashboardDeviceInfo(id: string, device: DashboardCard): DeviceInfo<string> {
+        const indicators: NonNullable<DeviceInfo<string>['indicators']> = [
+            {
+                id: 'dashboard',
+                icon: 'fa-microchip',
+                color: 'info',
+                text: I18n.getTranslatedObject('Not added'),
+                tooltip: I18n.getTranslatedObject('Configured in the ESPHome Dashboard'),
+            },
+        ];
+        if (device.discovered) {
+            indicators.push({
+                id: 'mdns',
+                icon: 'search',
+                color: 'info',
+                text: I18n.getTranslatedObject('Discovered via mDNS'),
+            });
+        }
+        return {
+            id,
+            identifier: device.address ?? device.configuration,
+            name: device.name,
+            backgroundColor: DASHBOARD_COLOR,
+            indicators,
+            group: {
+                key: 'dashboard',
+                name: I18n.getTranslatedObject('Configured in the ESPHome Dashboard'),
+                icon: 'fa-microchip',
+            },
+            actions: [
+                {
+                    id: 'adopt',
+                    icon: 'add',
+                    title: I18n.getTranslatedObject('Import'),
+                    variant: 'contained',
+                    handler: async (id, context) => ({
+                        refresh: (await this.importDashboardDevice(id, context)) ? 'devices' : 'none',
+                    }),
+                },
+            ],
+            hasDetails: true,
+        };
+    }
+
+    /**
+     * Read the selected configuration and add the device using the existing native API path.
+     *
+     * @param id - Device manager ID of the dashboard card
+     * @param context - Action context of the import button
+     */
+    private async importDashboardDevice(id: string, context: ActionContext): Promise<boolean> {
+        const device = this.dashboardCards.get(id);
+        if (!device || this.isKnownDevice(device.address, device.mac) || this.importing.has(id)) {
+            await context.showMessage(I18n.getTranslatedObject('This device is no longer available to import'));
+            return false;
+        }
+        this.importing.add(id);
+        try {
+            const { url, authorization } = dashboardConnection(this.adapter.config);
+            const progress = await context.openProgress(
+                I18n.getTranslatedObject('Reading ESPHome Dashboard configuration...'),
+                {
+                    indeterminate: true,
+                    label: device.name,
+                },
+            );
+            let credentials: ReturnType<typeof dashboardDeviceCredentials> = 'manual';
+            let configError: DashboardImportStatus = '';
+            try {
+                const config = await getConfig(url, device.configuration, {
+                    authorization,
+                    timeoutMs: DASHBOARD_CONFIG_TIMEOUT,
+                });
+                credentials = dashboardDeviceCredentials(config);
+            } catch (error) {
+                configError = dashboardError(error);
+            } finally {
+                await progress.close();
+            }
+            if (credentials === 'no-api') {
+                await context.showMessage(
+                    I18n.getTranslatedObject(
+                        'Enable the native API in the ESPHome configuration before importing this device',
+                    ),
+                );
+                return false;
+            }
+            if (credentials === 'manual' || !device.address) {
+                if (configError === 'authentication') {
+                    await context.showMessage(I18n.getTranslatedObject('ESPHome Dashboard authentication failed'));
+                } else if (credentials === 'manual') {
+                    await context.showMessage(
+                        I18n.getTranslatedObject(
+                            'The ESPHome Dashboard configuration could not be read. Enter the connection details manually.',
+                        ),
+                    );
+                }
+                return await this.addDevice(
+                    context,
+                    device.address,
+                    true,
+                    credentials === 'manual' ? undefined : credentials,
+                );
+            }
+            if (this.isKnownDevice(device.address, device.mac)) {
+                await context.showMessage(I18n.getTranslatedObject('This device is no longer available to import'));
+                return false;
+            }
+            return await this.connect(
+                context,
+                device.address,
+                credentials.apiPassword,
+                credentials.encryptionKey,
+                true,
+            );
+        } finally {
+            this.importing.delete(id);
+        }
+    }
+
+    /**
      * Ask for IP address and credentials and add the device
      *
      * @param context - Action context to talk to the user
      * @param [ip] - IP address to prefill, e.g. of a discovered device
+     * @param fromDashboard - Whether to reject an already adopted device
+     * @param [dashboardCredentials] - Credentials already read from the dashboard, used when the address is missing
      * @returns true if the device was added
      */
-    async addDevice(context: ActionContext, ip?: string): Promise<boolean> {
+    async addDevice(
+        context: ActionContext,
+        ip?: string,
+        fromDashboard = false,
+        dashboardCredentials?: DashboardDeviceCredentials,
+    ): Promise<boolean> {
         const form = await context.showForm(
             this.credentialsSchema(
                 !!ip,
-                I18n.getTranslatedObject(
-                    'Enter the API encryption key of the device (recommended) or the API password of older firmware. Leave both fields empty if the API of the device is not protected.',
-                ),
+                dashboardCredentials
+                    ? I18n.getTranslatedObject(
+                          'Enter the device address to use the credentials from the ESPHome Dashboard',
+                      )
+                    : I18n.getTranslatedObject(
+                          'Enter the API encryption key of the device (recommended) or the API password of older firmware. Leave both fields empty if the API of the device is not protected.',
+                      ),
+                !!dashboardCredentials,
             ),
             {
                 data: { ip: ip ?? '', encryptionKey: '', apiPassword: '' },
-                title: ip ? I18n.getTranslatedObject('Add discovered device') : I18n.getTranslatedObject('Add device'),
+                title: fromDashboard
+                    ? I18n.getTranslatedObject('Import')
+                    : ip
+                      ? I18n.getTranslatedObject('Add discovered device')
+                      : I18n.getTranslatedObject('Add device'),
             },
         );
         if (!form) {
             return false;
         }
         const { ip: enteredIp, encryptionKey, apiPassword } = form as CredentialsForm;
-        return this.connect(context, (ip ?? enteredIp ?? '').trim(), apiPassword, encryptionKey);
+        return this.connect(
+            context,
+            (ip ?? enteredIp ?? '').trim(),
+            dashboardCredentials ? dashboardCredentials.apiPassword : apiPassword,
+            dashboardCredentials ? dashboardCredentials.encryptionKey : encryptionKey,
+            fromDashboard,
+        );
     }
 
     /**
@@ -462,6 +797,7 @@ export default class EsphomeDeviceManagement extends DeviceManagement<EsphomeAda
      * @param ip - IP address or host name of the device, any string the ESPHome client can connect to
      * @param apiPassword - API password, empty if not used
      * @param encryptionKey - Encryption key, empty if not used
+     * @param fromDashboard - Whether to reject an already adopted device
      * @returns true if the device is known to the adapter afterwards
      */
     private async connect(
@@ -469,6 +805,7 @@ export default class EsphomeDeviceManagement extends DeviceManagement<EsphomeAda
         ip: string,
         apiPassword: string | undefined,
         encryptionKey: string | undefined,
+        fromDashboard = false,
     ): Promise<boolean> {
         if (!ip) {
             await context.showMessage(
@@ -483,6 +820,10 @@ export default class EsphomeDeviceManagement extends DeviceManagement<EsphomeAda
         let response: DeviceActionResult;
         try {
             response = await new Promise<DeviceActionResult>(resolve => {
+                if (fromDashboard && this.isKnownDevice(ip)) {
+                    resolve({ error: 'This device is no longer available to import' });
+                    return;
+                }
                 let timeout: ioBroker.Timeout | undefined = undefined;
                 const finish = (result: DeviceActionResult): void => {
                     this.adapter.clearTimeout(timeout);
@@ -501,8 +842,10 @@ export default class EsphomeDeviceManagement extends DeviceManagement<EsphomeAda
                 );
                 this.pendingConnects[ip] = finish;
                 this.adapter
-                    .addOrUpdateDevice(ip, apiPassword || undefined, encryptionKey || undefined)
-                    .catch((error: unknown) => finish({ error: String(error) }));
+                    .addOrUpdateDevice(ip, apiPassword || undefined, encryptionKey || undefined, fromDashboard)
+                    .catch((error: unknown) =>
+                        finish({ error: error instanceof Error ? error.message : String(error) }),
+                    );
             });
         } finally {
             await progress.close();
@@ -517,8 +860,9 @@ export default class EsphomeDeviceManagement extends DeviceManagement<EsphomeAda
      *
      * @param ipReadOnly - true if the IP address is given and must not be changed
      * @param hint - Explanation shown below the fields
+     * @param addressOnly - true if credentials were already read from the dashboard
      */
-    private credentialsSchema(ipReadOnly: boolean, hint: ioBroker.Translated): JsonFormSchema {
+    private credentialsSchema(ipReadOnly: boolean, hint: ioBroker.Translated, addressOnly = false): JsonFormSchema {
         return {
             type: 'panel',
             items: {
@@ -528,18 +872,20 @@ export default class EsphomeDeviceManagement extends DeviceManagement<EsphomeAda
                     readOnly: ipReadOnly,
                     sm: 12,
                 },
-                encryptionKey: {
-                    type: 'password',
-                    label: I18n.getTranslatedObject('Encryption key'),
-                    newLine: true,
-                    sm: 12,
-                },
-                apiPassword: {
-                    type: 'password',
-                    label: I18n.getTranslatedObject('API password (legacy)'),
-                    newLine: true,
-                    sm: 12,
-                },
+                ...(!addressOnly && {
+                    encryptionKey: {
+                        type: 'password',
+                        label: I18n.getTranslatedObject('Encryption key'),
+                        newLine: true,
+                        sm: 12,
+                    },
+                    apiPassword: {
+                        type: 'password',
+                        label: I18n.getTranslatedObject('API password (legacy)'),
+                        newLine: true,
+                        sm: 12,
+                    },
+                }),
                 hint: { type: 'staticText', text: hint, newLine: true, sm: 12 },
             },
         };

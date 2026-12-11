@@ -3,7 +3,7 @@
  * Inspired by https://github.com/esphome/dashboard-api
  *
  * Wraps all endpoints exposed by the ESPHome Dashboard HTTP/WebSocket API.
- * The dashboard URL is taken from adapter settings (ESPHomeDashboardUrl).
+ * The caller supplies the dashboard URL and, for protected HTTP requests, the credentials.
  *
  * HTTP endpoints use the native fetch API, WebSocket streaming endpoints (compile, upload) use the
  * native WebSocket API of Node.js.
@@ -18,7 +18,13 @@ export interface DashboardApiError extends Error {
 /** Device configured in the ESPHome Dashboard */
 export interface ConfiguredDevice {
     /** IP / hostname used for communication */
-    address: string;
+    address: string | null;
+    /** Display name, when supplied by the dashboard */
+    friendly_name?: string | null;
+    /** MAC address, when supplied by the dashboard */
+    mac?: string | null;
+    /** Alternate MAC field used by dashboard versions that expose it as mac_address */
+    mac_address?: string | null;
     /** Comment from the YAML configuration */
     comment: string | null;
     /** YAML filename (used for other API calls) */
@@ -64,8 +70,16 @@ export interface DevicesResponse {
 /** JSON representation of a device configuration, only the parts this module reads are typed */
 export interface DeviceConfig {
     /** An empty `api:` section in YAML becomes null in JSON */
-    api?: { encryption?: { key?: string } | null } | null;
+    api?: { encryption?: { key?: string } | null; password?: string } | null;
     [section: string]: unknown;
+}
+
+/** Options for server-side requests from the device manager */
+export interface DashboardRequestOptions {
+    /** Authorization header for a password-protected dashboard */
+    authorization?: string;
+    /** Deadline for the HTTP request and response body */
+    timeoutMs: number;
 }
 
 /** Callback invoked for each log line streamed by the dashboard */
@@ -86,7 +100,7 @@ interface StreamFrame {
  *
  * @param error - The caught value
  */
-function isDashboardApiError(error: unknown): error is DashboardApiError {
+export function isDashboardApiError(error: unknown): error is DashboardApiError {
     return error instanceof Error && typeof (error as Partial<DashboardApiError>).status === 'number';
 }
 
@@ -109,6 +123,7 @@ export function buildDashboardUrl(address: string, port: string | number): strin
  * @param dashboardUrl - Base URL of the ESPHome Dashboard (e.g. http://192.168.1.100:6052)
  * @param path - API path (e.g. 'devices')
  * @param [params] - Optional query parameters
+ * @param [options] - Timeout and optional HTTP authorization for the request
  * @returns Parsed JSON response
  */
 export async function request<T = unknown>(
@@ -116,20 +131,37 @@ export async function request<T = unknown>(
     dashboardUrl: string,
     path: string,
     params?: Record<string, string>,
+    options?: DashboardRequestOptions,
 ): Promise<T> {
-    const base = dashboardUrl.replace(/\/+$/, '');
-    const url = new URL(`${base}/${path}`);
+    const url = new URL(dashboardUrl);
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
+        throw new Error('Invalid ESPHome Dashboard URL');
+    }
+    url.pathname = `${url.pathname.replace(/\/+$/, '')}/${path}`;
+    url.search = '';
+    url.hash = '';
     if (params) {
         for (const [key, value] of Object.entries(params)) {
             url.searchParams.set(key, value);
         }
     }
-    const response = await fetch(url.toString(), { method });
+    const response = await fetch(url, {
+        method,
+        ...(options && {
+            headers: options.authorization ? { Authorization: options.authorization } : undefined,
+            redirect: 'manual',
+            signal: AbortSignal.timeout(options.timeoutMs),
+        }),
+    });
     if (!response.ok) {
-        const error = new Error(
-            `Dashboard API ${method} /${path} failed: ${response.status} ${response.statusText}`,
-        ) as DashboardApiError;
-        error.status = response.status;
+        const redirect = response.headers.get('location');
+        // The classic dashboard redirects unauthenticated requests to its login page.
+        const status =
+            response.status >= 300 && response.status < 400 && /(?:^|\/)login(?:[?#]|$)/.test(redirect ?? '')
+                ? 401
+                : response.status;
+        const error = new Error(`Dashboard API ${method} /${path} failed (HTTP ${status})`) as DashboardApiError;
+        error.status = status;
         throw error;
     }
     return (await response.json()) as T;
@@ -220,10 +252,11 @@ export async function streamLogs(
  * Fetch all configured and importable devices from the ESPHome Dashboard.
  *
  * @param dashboardUrl - Base URL of the ESPHome Dashboard
+ * @param [options] - Options for the dashboard HTTP request
  * @returns Devices list
  */
-export async function getDevices(dashboardUrl: string): Promise<DevicesResponse> {
-    return request<DevicesResponse>('GET', dashboardUrl, 'devices');
+export async function getDevices(dashboardUrl: string, options?: DashboardRequestOptions): Promise<DevicesResponse> {
+    return request<DevicesResponse>('GET', dashboardUrl, 'devices', undefined, options);
 }
 
 /**
@@ -231,11 +264,16 @@ export async function getDevices(dashboardUrl: string): Promise<DevicesResponse>
  *
  * @param dashboardUrl - Base URL of the ESPHome Dashboard
  * @param configuration - Configuration filename (e.g. my-device.yaml)
+ * @param [options] - Options for the dashboard HTTP request
  * @returns Parsed configuration object, or null when not found (404)
  */
-export async function getConfig(dashboardUrl: string, configuration: string): Promise<DeviceConfig | null> {
+export async function getConfig(
+    dashboardUrl: string,
+    configuration: string,
+    options?: DashboardRequestOptions,
+): Promise<DeviceConfig | null> {
     try {
-        return await request<DeviceConfig>('GET', dashboardUrl, 'json-config', { configuration });
+        return await request<DeviceConfig>('GET', dashboardUrl, 'json-config', { configuration }, options);
     } catch (error) {
         if (isDashboardApiError(error) && error.status === 404) {
             return null;
