@@ -212,7 +212,7 @@
 							"md": 4,
 							"lg": 3,
 							"xl": 3,
-							"default": 5,
+							"default": 30,
 							"label": "lblReconnectInterval",
 							"help": "hlpReconnectInterval"
 						},
@@ -255,8 +255,8 @@
 							"size": 1
 						},
 
-						// Instance of ioBroker.ble that receives the BLE advertisements of the Bluetooth proxies
-						// (src/lib/bleForwarder.ts). Stored as "ble.0", empty = not forwarded.
+						// Instance of ioBroker.ble2 that receives the BLE advertisements of the Bluetooth proxies
+						// (src/lib/bleForwarder.ts). Stored as "ble2.0", empty = not forwarded.
 						"bleForwardInstance": {
 							"newLine": true,
 							"type": "instance",
@@ -269,6 +269,26 @@
 							"xl": 4,
 							"label": "lblBleForwardInstance",
 							"help": "hlpBleForwardInstance"
+						},
+
+						"offlineNotifications": {
+							"newLine": true,
+							"type": "checkbox",
+							"xs": 12,
+							"sm": 8,
+							"label": "lblOfflineNotifications",
+							"help": "hlpOfflineNotifications"
+						},
+
+						"offlineNotificationDelay": {
+							"type": "number",
+							"xs": 12,
+							"sm": 4,
+							"min": 1,
+							"max": 3600,
+							"default": 120,
+							"hidden": "!data.offlineNotifications",
+							"label": "lblOfflineNotificationDelay"
 						}
 					}
 				}

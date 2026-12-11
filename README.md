@@ -60,19 +60,10 @@ The Dashboard IP setting in the adapter configuration serves different purposes:
 
 **For Integrated Dashboard Tab in ioBroker Admin:**
 
-1. Enter the IP address and port where your ESPHome Dashboard is running
-2. **Built-in Dashboard:** Use the IP address of your ioBroker host (e.g., `192.168.1.10:6052`)
-    - **Important:** Do NOT use `127.0.0.1:6052` (nor `localhost:6052`) if you access ioBroker from other devices - the iframe will try to reach 127.0.0.1 from the client's browser, not the ioBroker server
-    - Only use `127.0.0.1:6052` if you ONLY access ioBroker admin from the same machine where ioBroker is running
-3. **External Dashboard:** Use the IP:port of your external ESPHome installation (e.g., `192.168.1.100:6052`)
-4. **HTTPS Setup:** For HTTPS environments, see the detailed HTTPS configuration section below
-
-**Dashboard IP Examples:**
-
-- Built-in (accessed from network): `192.168.1.10:6052` (replace with your ioBroker host IP)
-- Built-in (local only): `127.0.0.1:6052` (only if admin accessed on same machine)
-- External Host: `esphome.local:6052` or `192.168.1.100:6052`
-- HTTPS Proxy: `https://192.168.1.50:8082/proxy.0/esphome/`
+1. Enter only the dashboard’s IP address or host name in the address field. Set its port separately under **Advanced** (default `6052`).
+2. **Built-in Dashboard:** Use the address of your ioBroker host (e.g., `192.168.1.10`). Use `127.0.0.1` or `localhost` only when you open Admin from the ioBroker host itself, since the address is resolved by your browser.
+3. **External Dashboard:** Use the IP address or host name of your ESPHome installation (e.g., `192.168.1.100` or `esphome.local`).
+4. **HTTPS Setup:** Enter the full URL under **Advanced → URL of ESPHome Dashboard** (e.g., `https://192.168.1.50:8082/proxy.0/esphome/`). See [Using HTTPS](#using-https) for the ioBroker.web and ioBroker.proxy setup.
 
 ![ESPHome Dashboard IP Configuration](admin/img/ESPhomeDashboardIP.png)
 
@@ -169,11 +160,12 @@ Your device configurations (YAML files) are **not** affected, they are stored in
 
 If the downloaded Python itself is broken (rare, e.g. an interrupted download), stop the adapter and delete the whole autopy cache directory listed above by hand.
 
-<!--
-## [Documentation](https://DrozmotiX.github.io/languages/en/Adapter/ESPHome/)
+## Documentation
 
-All our adapter documentation can be found at [The DrozmotiX Docu Page](https://DrozmotiX.github.io/languages/en/Adapter/ESPHome/)
--->
+The user documentation answers the questions asked in the forum and in the issues: getting started, guides, reference, troubleshooting.
+
+- [English documentation](docs/en/README.md)
+- [Deutsche Dokumentation](docs/de/README.md)
 
 ## Prerequisites
 
@@ -251,8 +243,8 @@ This adapter can optionally integrate the ESPHome Dashboard into ioBroker's admi
 **Option 2: External Dashboard**
 
 - Use existing ESPHome installation (Docker, standalone, etc.)
-- Enter the external dashboard's IP:port in adapter settings
-- Example: `192.168.1.100:6052` for Docker container
+- Enter the external dashboard’s IP address or host name and set its port separately under **Advanced**.
+- For an HTTPS endpoint, enter the full URL under **Advanced → URL of ESPHome Dashboard**.
 
 **Option 3: No Dashboard Integration**
 
@@ -376,7 +368,7 @@ sensor:
 
 If connection was successfully, the Device will be initiated and all related states created to control their attributes.  
 When making any changes to your YAML configuration, reboot of the ESP will disconnect and initiate a new connection.  
-During this process, states not part anymore of YAML configuration will be automatically removed.
+After the device reconnects, the adapter removes obsolete entity channels and their states. Individual states in channels that the device still reports are kept. Delete those manually from the Objects tab if needed.
 
 ![DevicesOK](admin/img/deviceTree.png)
 
@@ -567,13 +559,21 @@ If you like my work, please consider a personal donation
     ### __WORK IN PROGRESS__
     * (DutchmanNL)
 -->
-
-### **WORK IN PROGRESS**
+### __WORK IN PROGRESS__
 
 - (@SimonFischer04) **NEW**: Bluetooth proxies: the BLE advertisements devices with the `bluetooth_proxy` component receive can be forwarded to the BLE adapter (ioBroker.ble2), which decodes them (BTHome, Xiaomi, RuuviTag, ...). Select its instance under "Forward BLE advertisements to" in the main settings; nothing is forwarded by default
 - (@SimonFischer04) **NEW**: Bluetooth proxies with `bluetooth_proxy: active: true` let the BLE adapter connect to BLE devices (read, write, notifications), e.g. to set the clock of a thermometer. Needs a BLE adapter that supports connections through gateways
 - (@SimonFischer04) **NEW**: Bluetooth proxies support the command `gatt:writeSequence` of the BLE adapter, which it uses for firmware updates of pvvx thermometers, and `gatt:writeDescriptor`, with which it switches notifications on
 - (@SimonFischer04) **NEW**: The instances of the BLE adapter under its current name ioBroker.ble2 (`ble2.0`, ...) can be selected as target
+- **FIXED**: ioBroker now acknowledges local TextSensor writes for existing display scripts while the device is connected (#590). Use an ESPHome `text:` entity to send a value to the device.
+- (@DutchmanNL) **FIXED**: A wrong API password is logged once per outage instead of on every reconnect attempt (#586)
+- (@DutchmanNL) **FIXED**: When the ESPHome Dashboard cannot create its configuration directory, the error is logged with its cause and, for a permission error, the hint to run `iobroker fix` (#585)
+- (@DutchmanNL) **FIXED**: The reconnect interval has one default of 30 seconds: the admin field, its help text and an empty field now match what new installations get (#579)
+- (@DutchmanNL) **DOCS**: The user documentation (English and German) is linked from the README and the adapter information, and the log and dashboard pages describe the fixes above
+
+### 2.0.0-beta.3 (2026-12-03)
+
+- (@SimonFischer04) fix #566. ignore unknown message types from the ESPHome API library, log them as warning instead of raw errors. This prevents the adapter from logging two errors for a single unknown message type, which was confusing and cluttered the logs. The warning includes the message type and a note that it is ignored. This change improves the clarity of the logs and helps users identify issues with their ESPHome devices without being overwhelmed by raw error messages.
 - (codex) **NEW**: MCP agents can discover ESPHome states and controls through the read-only `help` message.
 - (@DutchmanNL) **ENHANCED**: A message of a device the ESPHome API library cannot read (for example a date, time, valve, event or update entity, #566) is logged as one warning with the message type instead of two raw errors
 - (@DutchmanNL) **FIXED**: A release no longer ends with a failed deploy when the Sentry server cannot be reached. npm and the GitHub release were published, only the Sentry release information failed (2.0.0-beta.1, beta.2). Sentry is now informed in its own step, with retries
@@ -639,15 +639,6 @@ If you like my work, please consider a personal donation
 - (@arteck) **FIXED**: A connection loss logs one "Connection destroyed" warning per device instead of one per entity
 - (@DutchmanNL) **ENHANCED**: Updated @iobroker/testing to 6.2.2 and @iobroker/adapter-core to 3.4.3
 - (@DutchmanNL) **ENHANCED**: Tests now cover Node.js 22, 24 and 26 and the websocket library ws was updated to 8.21.3
-
-### 1.0.0-beta.2 (2026-07-30)
-
-- (@SimonFischer04) **FIXED**: ESPHome Dashboard 2026.6.5 and Pillow 12.2.0 are used instead of the latest available release, the 2026.7.x releases currently fail to install (#463)
-- (@SimonFischer04) **FIXED**: Installations still set to "Always last available" are migrated to those versions once, so an update no longer leaves behind a dashboard that cannot be installed (#463)
-- (@SimonFischer04) **NEW**: Selecting "Always last available" again is respected, the migration runs only once and such a setup only gets a warning at startup (#463)
-- (@DutchmanNL) **FIXED**: Falling back to the latest ESPHome or Pillow release no longer aborts the dashboard setup, the requirement was passed to pip without a version specifier
-- (@DutchmanNL) **FIXED**: Added the missing "pingInterval" and "pingAttempts" defaults to io-package.json, they were only defined in the admin configuration
-- (@DutchmanNL) **ENHANCED**: "npm run check" is free of type errors, so type regressions are visible again
 
 [Older changelogs can be found there](CHANGELOG_OLD.md)
 

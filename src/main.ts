@@ -35,6 +35,7 @@ import EsphomeDeviceManagement, {
 } from './lib/deviceManagement';
 import ClientDetails from './lib/helpers';
 import { getAdapterHelp } from './lib/help';
+import OfflineNotifications from './lib/offlineNotifications';
 import stateAttr from './lib/stateAttr'; // Load attribute library
 import YamlFileManager from './lib/yamlFileManager';
 
@@ -49,6 +50,8 @@ interface EntityDetails {
     unit: string;
     /** Last state of the entity as received from the device */
     states?: EntityState;
+    /** Last reported Switch value, invalidated when a command requests a different value */
+    reportedSwitchState?: boolean;
     /** Light only: switch the white channel automatically, see handleStateArrays() */
     rgbAutoWhite?: boolean;
 }
@@ -104,6 +107,7 @@ const COLOR_CAPABILITY = {
 };
 
 class Esphome extends utils.Adapter implements EsphomeDeviceSource {
+    private readonly offlineNotifications = new OfflineNotifications(this);
     /** Memory array of an initiated device by Device Identifier (name) and IP */
     declare private deviceStateRelation: Record<string, { ip: string }>;
     /** Common of every state created by stateSetCreate(), to skip unchanged object updates */
@@ -283,8 +287,8 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                 clientDetails[deviceDetails.ip].storeExistingDetails(
                     deviceDetails.ip,
                     deviceDetails.encryptionKeyUsed ? deviceDetails.encryptionKeyUsed : false,
-                    `${deviceDetails.mac}`,
-                    `${deviceDetails.deviceName}`,
+                    deviceDetails.mac,
+                    deviceDetails.deviceName,
                     // Device objects of earlier versions have no native.name, their name is in deviceFriendlyName
                     deviceDetails.name || deviceDetails.deviceFriendlyName || undefined,
                     !deviceDetails.encryptionKeyUsed
@@ -386,7 +390,7 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
             // Connection behavior, configurable via adapter settings.
             // Intervals are stored in seconds in the config and converted to milliseconds here.
             // Sanitize to sensible minimums to avoid hammering devices with a 0s interval.
-            const reconnectInterval = Math.max(1, Number(this.config.reconnectInterval) || 5) * 1000;
+            const reconnectInterval = Math.max(1, Number(this.config.reconnectInterval) || 30) * 1000;
             const pingInterval = Math.max(1, Number(this.config.pingInterval) || 5) * 1000;
             const pingAttempts = Math.max(1, Number(this.config.pingAttempts) || 1);
 
@@ -418,6 +422,7 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
             // Start connection to a client, if connection fails process wil try to reconnect every "reconnection"
             // interval setting until clientDetails[host].client.disconnect() is called
             clientDetails[host].client = new Client(clientSettings);
+            let unreadableFrameLogged = false;
 
             // Listen for the BLE advertisements a Bluetooth proxy receives (if they are forwarded)
             this.bleForwarder.attach(host, clientDetails[host].client);
@@ -425,6 +430,7 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
             // Connection listener
             clientDetails[host].client.on('connected', async () => {
                 try {
+                    unreadableFrameLogged = false;
                     await this.updateConnectionStatus(host, true, false, 'Connected', false);
 
                     this.log.info(`ESPHome client ${host} connected`);
@@ -447,7 +453,7 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                     this.bleForwarder.disconnected(host);
                     this.bleGattBridge.disconnected(host);
                     if (clientDetails[host].deviceName != null) {
-                        await this.updateConnectionStatus(host, false, false, 'disconnected', false);
+                        delete this.deviceStateRelation[clientDetails[host].deviceName];
                         delete clientDetails[host].deviceInfo;
                         // Cleanup all known states in memory related to this device
                         for (const state in this.createdStatesDetails) {
@@ -469,12 +475,12 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                                 delete (clientDetails[host] as unknown as Record<string, EntityDetails>)[key];
                             }
                         }
-                        delete this.deviceStateRelation[clientDetails[host].deviceName];
-
+                        await this.updateConnectionStatus(host, false, false, 'disconnected', false);
                         this.log.warn(
                             `ESPHome client ${clientDetails[host].deviceFriendlyName} | ${clientDetails[host].deviceName} | on ${host} disconnected`,
                         );
                     } else {
+                        await this.updateConnectionStatus(host, false, false, 'disconnected', false);
                         this.log.warn(`ESPHome client ${host} disconnected`);
                     }
                 } catch (e) {
@@ -597,13 +603,14 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                 this.log.debug(`EntityData: ${JSON.stringify(entity.config)}`);
                 try {
                     // Store relevant information into memory object
-                    (clientDetails[host] as unknown as Record<string, EntityDetails>)[entity.id] = {
+                    const details: EntityDetails = {
                         config: entity.config,
                         name: entity.name,
                         type: entity.type,
                         unit:
                             entity.config.unitOfMeasurement !== undefined ? entity.config.unitOfMeasurement || '' : '',
                     };
+                    (clientDetails[host] as unknown as Record<string, EntityDetails>)[entity.id] = details;
 
                     if (entityDetails(host, entity.id).config.deviceClass) {
                         this.log.info(
@@ -729,6 +736,9 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
 
                     // Listen to state changes and write values to states (create state if not yet exists)
                     entity.on(`state`, async state => {
+                        if (details.type === 'Switch' && typeof state.state === 'boolean') {
+                            details.reportedSwitchState = state.state;
+                        }
                         clientDetails[host].connectStatus = 'connected';
                         await this.updateConnectionStatus(host, true, false, 'connected', false);
                         this.log.debug(`StateData: ${JSON.stringify(state)}`);
@@ -898,7 +908,7 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                     } else if (error.message.includes('Invalid password')) {
                         optimisedError = 'Device %s rejected the API password';
                         errorArgs = [host];
-                        if (!clientDetails.connectionError) {
+                        if (!clientDetails[host].connectionError) {
                             this.log.error(format(optimisedError, ...errorArgs));
                             await this.updateConnectionStatus(host, false, false, 'API password incorrect', true);
                         }
@@ -937,6 +947,15 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                         if (!clientDetails[host].connectionError) {
                             await this.updateConnectionStatus(host, false, true, 'No Network', true);
                             this.log.warn(format(optimisedError, ...errorArgs));
+                        }
+                    } else if (/invalid wire type|deserializeBinary/i.test(error.message)) {
+                        optimisedError =
+                            'Device %s sent unreadable API data. Check that the encryption settings match and the adapter supports the ESPHome version';
+                        errorArgs = [host];
+                        if (!unreadableFrameLogged) {
+                            unreadableFrameLogged = true;
+                            this.log.warn(format(optimisedError, ...errorArgs));
+                            await this.updateConnectionStatus(host, false, false, 'Unreadable ESPHome API data', true);
                         }
                     } else if (error.message.includes('write after end')) {
                         // Ignore error
@@ -1034,9 +1053,24 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                 let unit = '';
                 let writable = true;
                 let writeValue = state[stateName];
+                let stateCommon: Partial<ioBroker.StateCommon> | undefined;
 
                 // Define if state should be writable
                 switch (stateName) {
+                    case 'effect': {
+                        if (entity.type === 'Light' && Array.isArray(entity.config.effectsList)) {
+                            const effects = (entity.config.effectsList as unknown[]).filter(
+                                (effect): effect is string => typeof effect === 'string' && effect !== '',
+                            );
+                            stateCommon = {
+                                states: Object.fromEntries(['None', ...effects].map(effect => [effect, effect])),
+                            };
+                            if (writeValue === '') {
+                                writeValue = 'None';
+                            }
+                        }
+                        break;
+                    }
                     case 'currentTemperature':
                         unit = `°C`;
                         writable = false;
@@ -1189,6 +1223,7 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                         writeValue,
                         unit,
                         writable,
+                        stateCommon,
                     );
                 }
             }
@@ -1530,6 +1565,7 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
             this.bleGattBridge.stop();
             this.bleForwarder.stop();
 
+            this.offlineNotifications.stop();
             // this.log.debug(JSON.stringify(clientDetails));
 
             // Set all online states to false
@@ -1610,7 +1646,12 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
 
                 // Front End message handler to load ESPHome Dashboard dropDown with all available versions
                 case 'getESPHomeDashboardVersion':
-                    this.sendTo(obj.from, obj.command, this.dashboard.getDashboardVersionDropDown(), obj.callback);
+                    this.sendTo(
+                        obj.from,
+                        obj.command,
+                        await this.dashboard.getDashboardVersionDropDown(),
+                        obj.callback,
+                    );
                     break;
 
                 // Dashboard tab of admin (admin/jsonTab.json5): URL of the dashboard shown in its iframe
@@ -1620,12 +1661,17 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
 
                 // Front End message handler to load Pillow version dropdown with available versions
                 case 'getPillowVersion':
-                    this.sendTo(obj.from, obj.command, this.dashboard.getPillowVersionDropDown(), obj.callback);
+                    this.sendTo(obj.from, obj.command, await this.dashboard.getPillowVersionDropDown(), obj.callback);
                     break;
 
                 // Front End message handler to load ESPHome Device Builder version dropdown with available versions
                 case 'getDeviceBuilderVersion':
-                    this.sendTo(obj.from, obj.command, this.dashboard.getDeviceBuilderVersionDropDown(), obj.callback);
+                    this.sendTo(
+                        obj.from,
+                        obj.command,
+                        await this.dashboard.getDeviceBuilderVersionDropDown(),
+                        obj.callback,
+                    );
                     break;
 
                 // Front End message handler to host IP-Address(es)
@@ -1707,6 +1753,7 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
             await initiateNDevice();
         } else {
             // Device is known, update encryptionKey or apiPass
+            this.offlineNotifications.forget(ip);
             // Ensure all existing connections are closed, will trigger disconnect event to clean-up memory attributes
             try {
                 clientDetails[ip].client!.disconnect();
@@ -1735,11 +1782,15 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
         if (!clientDetails[ip]) {
             return { error: 'Unknown device %s', args: [ip] };
         }
+        this.offlineNotifications.forget(ip);
         // Ensure all existing connections are closed, will trigger disconnect event to clean-up memory attributes
         clientDetails[ip].client?.disconnect();
         // Try to delete Device Object including all underlying states
         try {
-            await this.delObjectAsync(clientDetails[ip].deviceName!, { recursive: true });
+            const deviceName = clientDetails[ip].deviceName;
+            if (deviceName) {
+                await this.delObjectAsync(deviceName, { recursive: true });
+            }
         } catch {
             // Deleting device channel failed
         }
@@ -1812,21 +1863,59 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                 // The 'disconnected' handler removes the device from deviceStateRelation, so the command
                 // cannot be sent. Leave the write at ack:false: callers that wait for the ack (retries,
                 // failure handling) must see that the command did not reach the device.
-                if (!this.deviceStateRelation[deviceName]) {
+                const deviceIP = this.deviceStateRelation[deviceName]?.ip;
+                const client = deviceIP && clientDetails[deviceIP];
+                if (!client || !isDeviceOnline(client)) {
                     this.log.warn(`[onStateChange] Device ${deviceName} is not connected, command ${id} not sent`);
                     return;
                 }
-                const deviceIP = this.deviceStateRelation[deviceName].ip;
+                const details = entityDetails(deviceIP, device[4]);
+                if (!details) {
+                    this.log.warn(`[onStateChange] Device ${deviceName} has not announced the entity for ${id}`);
+                    return;
+                }
+                // Text sensors have no write command. For existing display scripts, keep them as local buffers.
+                if (details.type === 'TextSensor' && device[5] === 'state' && typeof state.val === 'string') {
+                    const pending = await this.getForeignStateAsync(id);
+                    if (
+                        pending?.ack === false &&
+                        pending.val === state.val &&
+                        pending.ts === state.ts &&
+                        pending.from === state.from
+                    ) {
+                        await this.setForeignStateAsync(id, { val: state.val, ack: true });
+                    }
+                    return;
+                }
                 // The commands get the entity key as the string taken from the state id, as before the
                 // TypeScript migration, although the library types it as number
                 const entityKey = device[4] as unknown as number;
 
                 // Handle Switch State
-                if (entityDetails(deviceIP, device[4]).type === `Switch`) {
-                    clientDetails[deviceIP].client!.connection.switchCommandService({
+                if (details.type === `Switch`) {
+                    const value = state.val as boolean;
+                    client.client!.connection.switchCommandService({
                         key: entityKey,
-                        state: state.val as boolean,
+                        state: value,
                     });
+                    if (typeof value !== 'boolean' || details.reportedSwitchState !== value) {
+                        delete details.reportedSwitchState;
+                    } else {
+                        // ESPHome can suppress the report for an unchanged value. Confirm only if this
+                        // write is still pending and the reported value still applies to this connection.
+                        const pending = await this.getForeignStateAsync(id);
+                        if (
+                            pending?.ack === false &&
+                            pending.val === value &&
+                            pending.ts === state.ts &&
+                            pending.from === state.from &&
+                            entityDetails(deviceIP, device[4]) === details &&
+                            isDeviceOnline(client) &&
+                            details.reportedSwitchState === value
+                        ) {
+                            await this.setForeignStateAsync(id, { val: value, ack: true });
+                        }
+                    }
 
                     // Handle Fan State
                 } else if (entityDetails(deviceIP, device[4]).type === `Fan`) {
@@ -1942,7 +2031,8 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                     } else if (device[5] === `transitionLength`) {
                         entityDetails(deviceIP, device[4]).states![device[5]] = writeValue;
                     } else if (device[5] === 'effect') {
-                        entityDetails(deviceIP, device[4]).states!.effect = writeValue;
+                        entityDetails(deviceIP, device[4]).states!.effect =
+                            writeValue == null || writeValue === '' ? 'None' : writeValue;
                     } else if (device[5] === 'state') {
                         entityDetails(deviceIP, device[4]).states!.state = writeValue;
                     } else if (device[5] === 'config' && device[6] === 'rgbAutoWhite') {
@@ -2065,6 +2155,14 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
 
     async resetOnlineStates(): Promise<void> {
         try {
+            // Older versions wrote connection states before learning the device's MAC address.
+            for (const state of ['_online', '_connectionState', '_connectionStatus']) {
+                const id = `Initialisation needed.info.${state}`;
+                if (await this.getObjectAsync(id)) {
+                    await this.delObjectAsync(id);
+                }
+            }
+
             // Set parameters for object view to only include objects within adapter namespace
             const params = {
                 startkey: `${this.namespace}.`,
@@ -2125,20 +2223,6 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                     });
                 }
             }
-
-            // Get all current states in adapter tree
-            const _states = await this.getObjectViewAsync('system', 'state', params);
-            // List all found states & compare with memory, delete unneeded states
-            // eslint-disable-next-line @typescript-eslint/no-for-in-array -- for...in kept: it also tolerates a missing (undefined) value
-            for (const currDevice in _states.rows) {
-                if (
-                    !this.createdStatesDetails[_states.rows[currDevice].id.replace(`esphome.0.`, ``)] &&
-                    _states.rows[currDevice].id.split('.')[2] === clientDetails[ip].deviceName
-                ) {
-                    this.log.debug(`[objectCleanup] Unknown State found, delete ${_states.rows[currDevice].id}`);
-                    // await this.delObjectAsync(_states.rows[currDevice].id);
-                }
-            }
         } catch (error) {
             this.errorHandler(`[objectCleanup]`, error);
         }
@@ -2163,6 +2247,10 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                     await this.delObjectAsync(knownDevices[device]._id, {
                         recursive: true,
                     });
+                    const host: unknown = knownDevices[device].native.ip;
+                    if (typeof host === 'string') {
+                        this.offlineNotifications.forget(host);
+                    }
                 }
             }
             if (!knownDevices) {
@@ -2205,24 +2293,20 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
             clientDetails[host].connectStatus =
                 connectionStatus != null ? connectionStatus : clientDetails[host].connectStatus;
 
-            // Only handle online state if a device was initialized
-            if (clientDetails[host].connectStatus === 'Initialisation needed') {
+            // A new device has no object ID until it reports its MAC address.
+            const deviceName = clientDetails[host].deviceName;
+            if (!deviceName) {
+                await this.updateConnectionState();
                 return;
             }
 
             // Update device connection indicator
-            await this.stateSetCreate(
-                `${clientDetails[host].deviceName}.info._online`,
-                `Online state`,
-                isDeviceOnline(clientDetails[host]),
-            );
+            const online = isDeviceOnline(clientDetails[host]);
+            this.offlineNotifications.update(host, clientDetails[host].deviceFriendlyName || deviceName, online);
+            await this.stateSetCreate(`${deviceName}.info._online`, `Online state`, online);
             await this.updateConnectionState();
             // Write connection status to info channel
-            await this.stateSetCreate(
-                `${clientDetails[host].deviceName}.info._connectionStatus`,
-                `Connection status`,
-                connectionStatus,
-            );
+            await this.stateSetCreate(`${deviceName}.info._connectionStatus`, `Connection status`, connectionStatus);
         } catch (error) {
             this.errorHandler(`[updateConnectionStatus]`, error);
         }

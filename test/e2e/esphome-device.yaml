@@ -113,6 +113,9 @@ light:
       name: 'E2E Light'
       output: e2e_light_output
       default_transition_length: 0s
+      effects:
+          - pulse:
+                name: 'E2E Pulse'
 
 cover:
     - platform: template

@@ -1,6 +1,6 @@
 import DockerPlugin, { DockerManagerOfOwnContainers } from '@iobroker/plugin-docker';
 import { expect } from 'chai';
-import { readFileSync } from 'node:fs';
+import { promises as fsPromises, readFileSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
@@ -10,10 +10,12 @@ import Dashboard, {
     DEFAULT_PYTHON_VERSION,
     type DashboardAdapter,
     dashboardCredentials,
+    ensureConfigDirectory,
     ownContainerName,
     pythonVersion,
 } from './dashboard';
 import stateAttr from './stateAttr';
+import YamlFileManager from './yamlFileManager';
 import { native } from '../../io-package.json';
 
 /** Root directory of the adapter, docker-compose.yaml lives there */
@@ -134,6 +136,7 @@ function createAdapter(config: Record<string, unknown>, plugin: DockerPlugin | n
             return undefined;
         },
         clearTimeout: noop,
+        extendObjectAsync: () => Promise.resolve(),
         updateConnectionState: () => {
             logs.connectionUpdates++;
             return Promise.resolve();
@@ -146,6 +149,100 @@ function createAdapter(config: Record<string, unknown>, plugin: DockerPlugin | n
         errorHandler: (codepart: string, error: unknown) => logs.error.push(`${codepart} ${String(error)}`),
     } as unknown as DashboardAdapter;
 }
+
+describe('Dashboard version requests', () => {
+    const fetch = globalThis.fetch;
+    const migrateDirectory = YamlFileManager.migrateDirectory;
+    let logs: Logs;
+
+    beforeEach(() => {
+        logs = { info: [], timers: [], callbacks: [], warn: [], error: [], connectionUpdates: 0, states: {} };
+        YamlFileManager.migrateDirectory = () => tmpdir();
+    });
+
+    afterEach(() => {
+        globalThis.fetch = fetch;
+        YamlFileManager.migrateDirectory = migrateDirectory;
+    });
+
+    it('skips all version requests at disabled startup and loads each dropdown on demand', async () => {
+        const urls: string[] = [];
+        globalThis.fetch = input => {
+            if (typeof input !== 'string') {
+                throw new Error('Expected a version lookup URL');
+            }
+            urls.push(input);
+            if (input.includes('github.com')) {
+                return Promise.resolve(Response.json([{ name: '2026.11.0' }]));
+            }
+            return Promise.resolve(Response.json({ releases: { '12.3.0': [{}] } }));
+        };
+        const dashboard = new Dashboard(createAdapter({ ...native, ESPHomeDashboardEnabled: false }, null, logs));
+        let cleanupCalls = 0;
+        dashboard.removeLeftoverContainer = () => {
+            cleanupCalls++;
+            return Promise.resolve();
+        };
+
+        await dashboard.start();
+        expect(logs.states['_ESPHomeDashboard.status']).to.equal('disabled');
+        expect(cleanupCalls).to.equal(1);
+        expect(urls).to.deep.equal([]);
+
+        const [versions, duplicate] = await Promise.all([
+            dashboard.getDashboardVersionDropDown(),
+            dashboard.getDashboardVersionDropDown(),
+        ]);
+        expect(versions).to.deep.equal(duplicate);
+        expect(versions).to.deep.include({ label: '2026.11.0', value: '2026.11.0' });
+        expect(urls).to.deep.equal(['https://api.github.com/repos/esphome/esphome/releases']);
+
+        for (const list of [
+            await dashboard.getPillowVersionDropDown(),
+            await dashboard.getDeviceBuilderVersionDropDown(),
+        ]) {
+            expect(list).to.deep.include({ label: '12.3.0', value: '12.3.0' });
+        }
+        expect(urls.slice(1)).to.deep.equal([
+            'https://pypi.org/pypi/pillow/json',
+            'https://pypi.org/pypi/esphome-device-builder/json',
+        ]);
+    });
+
+    it('warns once when GitHub rate-limits startup and uses the last successful list', async () => {
+        let githubRequests = 0;
+        globalThis.fetch = input => {
+            if (typeof input === 'string' && input.includes('github.com')) {
+                githubRequests++;
+                return Promise.resolve(new Response(null, { status: 403, headers: { 'x-ratelimit-remaining': '0' } }));
+            }
+            return Promise.resolve(Response.json({ releases: { '12.3.0': [{}] } }));
+        };
+        const cached = JSON.stringify([{ name: '2026.10.0' }]);
+        logs.states['_ESPHomeDashboard.versionCache'] = cached;
+        const config = {
+            ...native,
+            ESPHomeDashboardEnabled: true,
+            ESPHomeDashboardDocker: true,
+            ESPHomeDashboardVersion: 'Always last available',
+        };
+        const dashboard = new Dashboard(createAdapter(config, null, logs));
+        let startedVersion: string | undefined;
+        dashboard.startDockerContainer = version => {
+            startedVersion = version;
+            return Promise.resolve();
+        };
+
+        await dashboard.start();
+        const options = await dashboard.getDashboardVersionDropDown();
+        expect(options).to.deep.include({ label: '2026.10.0', value: '2026.10.0' });
+        expect(startedVersion).to.equal('2026.10.0');
+        expect(logs.states['_ESPHomeDashboard.versionCache']).to.equal(cached);
+        expect(githubRequests).to.equal(1);
+        expect(logs.warn.filter(warning => warning.includes('GitHub API rate limit reached'))).to.have.length(1);
+        expect(logs.error).to.deep.equal([]);
+    });
+});
 
 describe('ESPHome Dashboard in Docker', () => {
     let dir: string;
@@ -912,5 +1009,61 @@ describe('pythonVersion', () => {
         for (const version of ['', '   ', 'latest', '3.12; rm -rf /', '>=3.11']) {
             expect(pythonVersion({ PythonVersion: version })).to.equal(DEFAULT_PYTHON_VERSION);
         }
+    });
+});
+
+describe('ensureConfigDirectory', () => {
+    let dir: string;
+    let lines: { level: string; message: string }[];
+    const log = {
+        debug: (message: string): void => void lines.push({ level: 'debug', message }),
+        error: (message: string): void => void lines.push({ level: 'error', message }),
+    };
+
+    beforeEach(async () => {
+        dir = await mkdtemp(path.join(tmpdir(), 'esphome-configdir-'));
+        lines = [];
+    });
+
+    afterEach(async () => {
+        await rm(dir, { recursive: true, force: true });
+    });
+
+    it('creates the directory, also with missing parents', async () => {
+        const target = path.join(dir, 'esphome.0', 'config');
+
+        expect(await ensureConfigDirectory(target, log)).to.be.true;
+        expect((await stat(target)).isDirectory()).to.be.true;
+        expect(lines.filter(line => line.level === 'error')).to.deep.equal([]);
+    });
+
+    it('accepts an existing directory without an error', async () => {
+        expect(await ensureConfigDirectory(dir, log)).to.be.true;
+        expect(lines.filter(line => line.level === 'error')).to.deep.equal([]);
+    });
+
+    it('logs an error with the code when the directory cannot be created', async () => {
+        const file = path.join(dir, 'file');
+        writeFileSync(file, '');
+
+        expect(await ensureConfigDirectory(path.join(file, 'config'), log)).to.be.false;
+        const errors = lines.filter(line => line.level === 'error');
+        expect(errors).to.have.length(1);
+        expect(errors[0].message).to.include('ENOTDIR');
+        expect(errors[0].message).not.to.include('iobroker fix');
+    });
+
+    it('asks for "iobroker fix" on a permission error', async () => {
+        const original = fsPromises.mkdir;
+        fsPromises.mkdir = (() =>
+            Promise.reject(Object.assign(new Error('permission denied'), { code: 'EACCES' }))) as typeof original;
+        try {
+            expect(await ensureConfigDirectory(path.join(dir, 'config'), log)).to.be.false;
+        } finally {
+            fsPromises.mkdir = original;
+        }
+        const errors = lines.filter(line => line.level === 'error');
+        expect(errors).to.have.length(1);
+        expect(errors[0].message).to.include('EACCES').and.to.include('iobroker fix');
     });
 });
