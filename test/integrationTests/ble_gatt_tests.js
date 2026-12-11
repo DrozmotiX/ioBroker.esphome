@@ -418,6 +418,23 @@ exports.runTests = function (suite) {
             expect(answer.error.code).to.equal('NOT_CONNECTED');
         });
 
+        it('connects again only after the proxy freed the slot of a connection the device ended', async function () {
+            this.timeout(30000);
+            expect((await ble.connect(DEVICE_MAC)).error).to.equal(null);
+            ble.clear();
+
+            proxy.dropBleConnectionSlowly(DEVICE_ADDRESS, 1000);
+            await waitFor(() => ble.received('gateway:connectionState').length > 0, 'the connection state');
+            // ioBroker.ble2 connects again at once: the connect must wait for CLOSE_EVT
+            const answer = await ble.connect(DEVICE_MAC);
+
+            expect(answer.error).to.equal(null);
+            const closed = proxy.gattLog.lastIndexOf(`closed ${DEVICE_ADDRESS}`);
+            const connected = proxy.gattLog.lastIndexOf(`connect ${DEVICE_ADDRESS}`);
+            expect(closed).to.be.at.least(0);
+            expect(connected).to.be.greaterThan(closed);
+        });
+
         it('disconnects when asked to, without reporting it back', async function () {
             this.timeout(30000);
             expect((await ble.connect(DEVICE_MAC)).error).to.equal(null);

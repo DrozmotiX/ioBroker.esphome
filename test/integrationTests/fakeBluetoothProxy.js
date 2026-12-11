@@ -47,6 +47,24 @@ function writeUuid(writer, field, uuid) {
 }
 
 /**
+ * A BluetoothConnectionsFreeResponse as ESPHome encodes it: the allocated addresses one field each, not packed
+ *
+ * @param {number} free - Free slots
+ * @param {number} limit - All slots
+ * @param {number[]} allocated - Addresses of the slots in use
+ * @returns {Uint8Array} The encoded message
+ */
+function encodeConnectionsFree(free, limit, allocated) {
+    const writer = new BinaryWriter();
+    writer.writeUint32(1, free);
+    writer.writeUint32(2, limit);
+    for (const address of allocated) {
+        writer.writeUint64(3, address);
+    }
+    return writer.getResultBuffer();
+}
+
+/**
  * @param {number} address - Address of the BLE device as number
  * @param {object[]} services - Services in the form of GattServiceInfo
  * @returns {Uint8Array} An encoded BluetoothGATTGetServicesResponse
@@ -153,10 +171,51 @@ class FakeBluetoothProxy {
      * @param {number} address - Address of the BLE device
      */
     dropBleConnection(address) {
+        // Like ESPHome: connected:false at DISCONNECT_EVT with the slot still in use, then at CLOSE_EVT a second
+        // connected:false and the report of the freed slot
+        this.broadcast(this.connectionResponse(address, false, 0, 19));
         this.bleConnections.delete(address);
         this.freeSlots++;
         this.broadcast(this.connectionResponse(address, false, 0, 19));
-        this.broadcast(this.connectionsFree());
+        this.broadcastSlots();
+    }
+
+    /**
+     * The BLE device ends the connection, and the proxy frees the slot only after a while: connected:false at once
+     * (DISCONNECT_EVT), the second connected:false and the slot report after closeDelayMs (CLOSE_EVT)
+     *
+     * @param {number} address - Address of the BLE device
+     * @param {number} closeDelayMs - Time until CLOSE_EVT
+     */
+    dropBleConnectionSlowly(address, closeDelayMs) {
+        this.broadcast(this.connectionResponse(address, false, 0, 19));
+        setTimeout(() => {
+            this.bleConnections.delete(address);
+            this.freeSlots++;
+            this.gattLog.push(`closed ${address}`);
+            this.broadcast(this.connectionResponse(address, false, 0, 19));
+            this.broadcastSlots();
+        }, closeDelayMs);
+    }
+
+    /** Sends the slot report to every API connection */
+    broadcastSlots() {
+        for (const connection of this.connections) {
+            this.sendSlots(connection.socket);
+        }
+    }
+
+    /**
+     * Sends the slot report with the allocated addresses
+     *
+     * @param {net.Socket} socket - The API connection
+     */
+    sendSlots(socket) {
+        this.sendRaw(
+            socket,
+            Number(pb.BluetoothConnectionsFreeResponse.id),
+            encodeConnectionsFree(this.freeSlots, this.slotLimit, [...this.bleConnections]),
+        );
     }
 
     /**
@@ -183,14 +242,6 @@ class FakeBluetoothProxy {
         return message;
     }
 
-    /** The current free connection slots */
-    connectionsFree() {
-        const message = new pb.BluetoothConnectionsFreeResponse();
-        message.setFree(this.freeSlots);
-        message.setLimit(this.slotLimit);
-        return message;
-    }
-
     /**
      * Answers the GATT requests of the adapter
      *
@@ -202,18 +253,20 @@ class FakeBluetoothProxy {
     onGattMessage(socket, type, payload) {
         const is = name => type === Number(pb[name].id);
         if (is('SubscribeBluetoothConnectionsFreeRequest')) {
-            this.send(socket, this.connectionsFree());
+            this.sendSlots(socket);
         } else if (is('BluetoothDeviceRequest')) {
             const request = pb.BluetoothDeviceRequest.deserializeBinary(payload).toObject();
             const address = Number(request.address);
             const requestType = request.requestType;
             if (requestType === pb.BluetoothDeviceRequestType.BLUETOOTH_DEVICE_REQUEST_TYPE_DISCONNECT) {
                 this.gattLog.push(`disconnect ${address}`);
+                // Like ESPHome: DISCONNECT_EVT, then CLOSE_EVT with the freed slot. Without a connection only one answer.
+                this.send(socket, this.connectionResponse(address, false, 0, 22));
                 if (this.bleConnections.delete(address)) {
                     this.freeSlots++;
-                    this.send(socket, this.connectionsFree());
+                    this.send(socket, this.connectionResponse(address, false, 0, 22));
+                    this.sendSlots(socket);
                 }
-                this.send(socket, this.connectionResponse(address, false, 0, 0));
             } else {
                 this.gattLog.push(`connect ${address}`);
                 if (this.nextConnectError) {
@@ -221,10 +274,11 @@ class FakeBluetoothProxy {
                     this.nextConnectError = 0;
                     this.send(socket, this.connectionResponse(address, false, 0, error));
                 } else {
+                    // Like ESPHome: the slot is reported in use when the connect starts
                     this.bleConnections.add(address);
                     this.freeSlots--;
+                    this.sendSlots(socket);
                     this.send(socket, this.connectionResponse(address, true, 247, 0));
-                    this.send(socket, this.connectionsFree());
                 }
             }
         } else if (is('BluetoothGATTGetServicesRequest')) {

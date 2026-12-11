@@ -169,18 +169,25 @@ interface BleConnection {
 interface ConnectAttempt extends BleConnection {
     /** Whether the connect request went to the proxy: then its answer is still to come when the attempt is given up */
     sent: boolean;
+    /** Gets the connection responses for the address while the request waits, see awaitConnect() */
+    onAnswer?: (message: ApiMessage) => void;
+    /** Called after every report of the connection slots while the request waits */
+    onSlots?: () => void;
 }
 
-/** Something that is fulfilled once, by a message of the proxy (never by a timeout) */
-interface Pending {
+/**
+ * An address whose slot at the proxy is not known to be free yet. Only reports of the proxy end it, never a timeout:
+ * ESPHome sends connected:false at DISCONNECT_EVT already and frees the slot only at CLOSE_EVT, after a second false.
+ */
+interface Release {
     done: Promise<void>;
     finish: () => void;
-}
-
-/** A disconnect waiting for the confirmation of the proxy */
-interface Closing extends Pending {
-    /** When the request was sent last, see sendDisconnect() */
-    sentAt: number;
+    /** A connected:false for the address arrived since the release began or since its last connected:true */
+    sawFalse: boolean;
+    /** The proxy reported the address as allocated since the release began */
+    seenAllocated: boolean;
+    /** When this adapter last sent a disconnect for it, undefined when the device ended the connection itself */
+    disconnectSentAt?: number;
 }
 
 /** A proxy that can connect */
@@ -194,23 +201,12 @@ interface ProxyState {
     connections: Map<number, BleConnection>;
     /** Connection attempts whose answer has not arrived yet, by address. Aborted by the cleanup. */
     connecting: Map<number, ConnectAttempt>;
-    /**
-     * Disconnects whose confirmation has not arrived yet, by address. Only the confirmation fulfills them: a connect
-     * to the same address waits for it, the proxy ignores requests while it disconnects.
-     */
-    closing: Map<number, Closing>;
-    /**
-     * Connect requests that were sent and given up (cancelled, timed out), by address. Fulfilled by the next answer
-     * for the address; until then a new connect to it would be confused with the old one.
-     */
-    abandoned: Map<number, Pending>;
-}
-
-/** A promise that is fulfilled by calling finish() */
-function pending(): Pending {
-    let finish!: () => void;
-    const done = new Promise<void>(resolve => (finish = resolve));
-    return { done, finish };
+    /** Addresses whose slot is not known to be free yet; a connect to such an address waits (released()) */
+    releases: Map<number, Release>;
+    /** The addresses the last BluetoothConnectionsFreeResponse reported as allocated */
+    allocated: Set<number>;
+    /** Whether the firmware reports the allocated addresses: as many as slots are in use */
+    reportsAllocated: boolean;
 }
 
 /** A validated gatt:* command */
@@ -339,8 +335,9 @@ export class BleGattBridge {
             gatewayId: gateway.gatewayId,
             connections: new Map(),
             connecting: new Map(),
-            closing: new Map(),
-            abandoned: new Map(),
+            releases: new Map(),
+            allocated: new Set(),
+            reportsAllocated: false,
         });
         this.listen(gateway.client, host);
         try {
@@ -389,11 +386,10 @@ export class BleGattBridge {
         }
         proxy.connecting.clear();
         // The proxy closes its BLE connections itself without the API connection: nothing to wait for any more
-        for (const entry of [...proxy.closing.values(), ...proxy.abandoned.values()]) {
-            entry.finish();
+        for (const release of [...proxy.releases.values()]) {
+            release.finish();
         }
-        proxy.closing.clear();
-        proxy.abandoned.clear();
+        proxy.releases.clear();
     }
 
     /**
@@ -522,7 +518,7 @@ export class BleGattBridge {
     private disconnectAll(): void {
         for (const proxy of this.proxies.values()) {
             for (const [address, connection] of proxy.connections) {
-                this.sendDisconnect(proxy, address);
+                this.sendDisconnect(proxy, address, true);
                 this.abortPending(connection, `The connection to ${connection.mac} was closed`);
             }
             proxy.connections.clear();
@@ -535,55 +531,67 @@ export class BleGattBridge {
     }
 
     /**
-     * Gives up a connection attempt. If its request went to the proxy, the answer is still to come and the proxy may
-     * even complete the connection: the address is marked abandoned until that answer arrives, and a disconnect is
-     * sent, so the link is released in any case.
+     * Gives up a connection attempt. If its request went to the proxy, the proxy may still complete the connection: a
+     * disconnect is sent, and the address stays in releases until the proxy reports its slot free.
      *
      * @param proxy - The proxy
      * @param address - Address of the BLE device
      * @param attempt - The attempt
      */
     private giveUp(proxy: ProxyState, address: number, attempt: ConnectAttempt): void {
-        if (!attempt.sent) {
-            return;
+        if (attempt.sent) {
+            this.sendDisconnect(proxy, address, true);
         }
-        if (!proxy.abandoned.has(address)) {
-            proxy.abandoned.set(address, pending());
-        }
-        this.sendDisconnect(proxy, address);
     }
 
     /**
-     * Sends the request to disconnect. Its entry in proxy.closing is fulfilled only by the confirmation. A disconnect
-     * that is already waiting is sent again only when TIMEOUTS_MS.disconnect has passed since: two requests could
-     * bring two confirmations, and a late one would look like the answer to a following connect.
+     * The release of an address, created if there is none
      *
      * @param proxy - The proxy
      * @param address - Address of the BLE device
-     * @returns The entry, its promise is fulfilled by the confirmation
      */
-    private sendDisconnect(proxy: ProxyState, address: number): Closing {
+    private release(proxy: ProxyState, address: number): Release {
+        let release = proxy.releases.get(address);
+        if (!release) {
+            let resolve!: () => void;
+            const entry: Release = {
+                done: new Promise<void>(r => (resolve = r)),
+                finish: () => {
+                    if (proxy.releases.get(address) === entry) {
+                        proxy.releases.delete(address);
+                    }
+                    resolve();
+                },
+                sawFalse: false,
+                seenAllocated: proxy.allocated.has(address),
+            };
+            proxy.releases.set(address, entry);
+            release = entry;
+        }
+        return release;
+    }
+
+    /**
+     * Sends the request to disconnect; the address is released once the proxy reports its slot free. A disconnect
+     * already sent is sent again only with force, or after TIMEOUTS_MS.disconnect when the firmware reports its
+     * slots: every request brings its own connected:false, and only the slot report tells which one is the last.
+     *
+     * @param proxy - The proxy
+     * @param address - Address of the BLE device
+     * @param force - Send it even if one was sent already
+     * @returns The release of the address
+     */
+    private sendDisconnect(proxy: ProxyState, address: number, force = false): Release {
+        const release = this.release(proxy, address);
         const now = this.now();
-        let closing = proxy.closing.get(address);
-        if (closing && now - closing.sentAt < TIMEOUTS_MS.disconnect) {
-            return closing;
+        if (
+            !force &&
+            release.disconnectSentAt !== undefined &&
+            (!proxy.reportsAllocated || now - release.disconnectSentAt < TIMEOUTS_MS.disconnect)
+        ) {
+            return release;
         }
-        if (!closing) {
-            const entry: Closing = {
-                ...pending(),
-                sentAt: now,
-            };
-            const finish = entry.finish;
-            entry.finish = (): void => {
-                if (proxy.closing.get(address) === entry) {
-                    proxy.closing.delete(address);
-                }
-                finish();
-            };
-            proxy.closing.set(address, entry);
-            closing = entry;
-        }
-        closing.sentAt = now;
+        release.disconnectSentAt = now;
         try {
             proxy.client.connection.sendMessage(
                 new pb.BluetoothDeviceRequest([
@@ -594,7 +602,41 @@ export class BleGattBridge {
         } catch (error) {
             this.adapter.log.debug(`Could not send the disconnect to ${proxy.gatewayId}: ${String(error)}`);
         }
-        return closing;
+        return release;
+    }
+
+    /**
+     * Asks the proxy for its connection slots; it answers with a BluetoothConnectionsFreeResponse
+     *
+     * @param proxy - The proxy
+     */
+    private requestSlots(proxy: ProxyState): void {
+        try {
+            proxy.client.connection.sendMessage(new pb.SubscribeBluetoothConnectionsFreeRequest());
+        } catch (error) {
+            this.adapter.log.debug(`Could not ask ${proxy.gatewayId} for its connection slots: ${String(error)}`);
+        }
+    }
+
+    /**
+     * Ends the releases whose slot the proxy reports free. With the list of allocated addresses: an address not in it
+     * after a connected:false or after it was allocated. Without it (older firmware): the first slot report after a
+     * connected:false, which ESPHome sends when it frees the slot at CLOSE_EVT.
+     *
+     * @param proxy - The proxy
+     */
+    private checkReleases(proxy: ProxyState): void {
+        for (const [address, release] of [...proxy.releases]) {
+            if (proxy.reportsAllocated) {
+                if (proxy.allocated.has(address)) {
+                    release.seenAllocated = true;
+                } else if (release.sawFalse || release.seenAllocated) {
+                    release.finish();
+                }
+            } else if (release.sawFalse) {
+                release.finish();
+            }
+        }
     }
 
     /**
@@ -615,8 +657,8 @@ export class BleGattBridge {
     }
 
     /**
-     * Waits until the earlier connection to an address is released: an abandoned attempt has been answered and a
-     * disconnect has been confirmed. A disconnect that stays unconfirmed is sent again from time to time.
+     * Waits until the proxy reports the slot of an address free. With firmware that reports its slots, it asks for
+     * them again from time to time and repeats a disconnect it sent that is still not done.
      *
      * @param proxy - The proxy
      * @param address - Address of the BLE device
@@ -631,24 +673,21 @@ export class BleGattBridge {
         deadline: number,
     ): Promise<boolean> {
         for (;;) {
-            const abandoned = proxy.abandoned.get(address);
-            let closing = proxy.closing.get(address);
-            if (!abandoned && !closing) {
+            const release = proxy.releases.get(address);
+            if (!release) {
                 return true;
             }
             const left = deadline - this.now();
             if (proxy.connecting.get(address) !== attempt || left <= 0) {
                 return false;
             }
-            if (closing) {
-                // Sent again if the last request is older than TIMEOUTS_MS.disconnect
-                closing = this.sendDisconnect(proxy, address);
+            if (proxy.reportsAllocated) {
+                if (release.disconnectSentAt !== undefined) {
+                    this.sendDisconnect(proxy, address);
+                }
+                this.requestSlots(proxy);
             }
-            const waitFor = [abandoned?.done, closing?.done].filter((p): p is Promise<void> => p !== undefined);
-            await this.within(Promise.race(waitFor), Math.min(left, TIMEOUTS_MS.disconnect));
-            if (this.now() >= deadline && (proxy.abandoned.has(address) || proxy.closing.has(address))) {
-                return false;
-            }
+            await this.within(release.done, Math.min(left, TIMEOUTS_MS.disconnect));
         }
     }
 
@@ -705,6 +744,18 @@ export class BleGattBridge {
             }
             const free = typeof message.free === 'number' ? message.free : undefined;
             const limit = typeof message.limit === 'number' ? message.limit : undefined;
+            const allocated = (Array.isArray(message.allocatedList) ? message.allocatedList : [])
+                .map(Number)
+                .filter(address => address !== 0);
+            if (free !== undefined && limit !== undefined && limit > free) {
+                // Older firmware sends no list: then it is empty although slots are in use
+                proxy.reportsAllocated = allocated.length === limit - free;
+            }
+            proxy.allocated = new Set(allocated);
+            this.checkReleases(proxy);
+            for (const attempt of [...proxy.connecting.values()]) {
+                attempt.onSlots?.();
+            }
             if (free !== proxy.freeSlots || limit !== proxy.slotLimit) {
                 proxy.freeSlots = free;
                 proxy.slotLimit = limit;
@@ -718,41 +769,44 @@ export class BleGattBridge {
                 return;
             }
             const address = Number(message.address);
-            const abandoned = proxy.abandoned.get(address);
-            if (abandoned) {
-                // The answer to a connect that was given up: no new connect to the address was sent in between. A
-                // waiting disconnect is not confirmed by it, its own confirmation may still come.
-                proxy.abandoned.delete(address);
-                abandoned.finish();
-                if (message.connected === true) {
-                    this.adapter.log.debug(
-                        `${proxy.gatewayId} connected to ${macFromAddress(address)} after the request was given up, disconnecting`,
-                    );
-                    this.sendDisconnect(proxy, address);
-                }
+            const attempt = proxy.connecting.get(address);
+            if (attempt?.sent && attempt.onAnswer) {
+                attempt.onAnswer(message);
                 return;
             }
+            const release = proxy.releases.get(address);
             if (message.connected === true) {
-                if (!proxy.connections.has(address) && proxy.connecting.get(address)?.sent !== true) {
+                if (!proxy.connections.has(address)) {
                     // A connection nobody waits for any more (cancelled, timed out): it must not occupy a slot
                     this.adapter.log.debug(
                         `${proxy.gatewayId} connected to ${macFromAddress(address)} after the request was given up, disconnecting`,
                     );
-                    this.sendDisconnect(proxy, address);
+                    if (release) {
+                        release.sawFalse = false;
+                        release.seenAllocated = true;
+                    }
+                    this.sendDisconnect(proxy, address, true);
                 }
                 return;
             }
-            // Confirms a disconnect this adapter sent, if one is waiting
-            proxy.closing.get(address)?.finish();
             const bleConnection = proxy.connections.get(address);
-            if (!bleConnection) {
+            if (bleConnection) {
+                // The device or the proxy ended the connection. Its slot is freed later (CLOSE_EVT): until then a
+                // connect to the address waits
+                proxy.connections.delete(address);
+                this.adapter.log.debug(`${proxy.gatewayId} lost the connection to ${bleConnection.mac}`);
+                this.reportEnded(proxy, bleConnection, typeof message.error === 'number' ? message.error : undefined);
+                this.abortPending(bleConnection, `The connection to ${bleConnection.mac} ended`);
+                this.release(proxy, address).sawFalse = true;
+            } else if (release) {
+                release.sawFalse = true;
+            } else {
                 return;
             }
-            // The device or the proxy ended the connection
-            proxy.connections.delete(address);
-            this.adapter.log.debug(`${proxy.gatewayId} lost the connection to ${bleConnection.mac}`);
-            this.reportEnded(proxy, bleConnection, typeof message.error === 'number' ? message.error : undefined);
-            this.abortPending(bleConnection, `The connection to ${bleConnection.mac} ended`);
+            if (proxy.reportsAllocated) {
+                // Not the release yet: the slot report tells whether the slot is free
+                this.requestSlots(proxy);
+            }
         });
 
         connection.on('message.BluetoothGATTNotifyDataResponse', (message: ApiMessage) => {
@@ -1009,7 +1063,7 @@ export class BleGattBridge {
         if (stale) {
             // ioBroker.ble does not know this connection any more
             proxy.connections.delete(command.address);
-            this.sendDisconnect(proxy, command.address);
+            this.sendDisconnect(proxy, command.address, true);
             this.abortPending(stale, `The connection to ${stale.mac} was replaced`);
         }
         if (proxy.connecting.has(command.address)) {
@@ -1024,10 +1078,12 @@ export class BleGattBridge {
             new GatewayError('NOT_CONNECTED', `The connection attempt to ${command.mac} was cancelled`);
         let response: ApiMessage;
         try {
-            // The proxy ignores a connect while it disconnects the address, and an old answer would be taken for
-            // the answer to this one: the earlier connection must be released for certain
-            const busy = proxy.abandoned.has(command.address) || proxy.closing.has(command.address);
-            if (busy && !(await this.released(proxy, command.address, attempt, deadline))) {
+            // The proxy ignores a connect while the slot of the address is still in use, and a late answer about the
+            // earlier connection would be taken for the answer to this one: wait until its slot is reported free
+            if (
+                proxy.releases.has(command.address) &&
+                !(await this.released(proxy, command.address, attempt, deadline))
+            ) {
                 if (cancelled()) {
                     throw cancelledError();
                 }
@@ -1036,8 +1092,10 @@ export class BleGattBridge {
                     `${proxy.gatewayId} has not confirmed yet that the previous connection to ${command.mac} is released`,
                 );
             }
-            // Other disconnects only hold slots: wait for them a little, the proxy refuses the connect if none is free
-            const others = [...proxy.closing].filter(([address]) => address !== command.address).map(([, c]) => c.done);
+            // Other releases only hold slots: wait for them a little, the proxy refuses the connect if none is free
+            const others = [...proxy.releases]
+                .filter(([address]) => address !== command.address)
+                .map(([, release]) => release.done);
             if (others.length > 0) {
                 await this.within(Promise.all(others), Math.min(TIMEOUTS_MS.disconnect, deadline - this.now()));
             }
@@ -1051,23 +1109,7 @@ export class BleGattBridge {
             if (timeoutMs < MIN_CONNECT_MS) {
                 throw new GatewayError('TIMEOUT', `No time left to connect to ${command.mac}`);
             }
-
-            const request = new pb.BluetoothDeviceRequest([
-                command.address,
-                pb.BluetoothDeviceRequestType.BLUETOOTH_DEVICE_REQUEST_TYPE_CONNECT_V3_WITHOUT_CACHE,
-            ]);
-            request.setHasAddressType(true);
-            request.setAddressType(command.addressType);
-            attempt.sent = true;
-            response = await this.request<ApiMessage>(
-                proxy.client,
-                request,
-                'BluetoothDeviceConnectionResponse',
-                r => Number(r.address) === command.address,
-                () => false,
-                timeoutMs,
-                attempt,
-            );
+            response = await this.awaitConnect(proxy, command, attempt, timeoutMs);
         } catch (error) {
             if (proxy.connecting.get(command.address) === attempt) {
                 // Timed out or failed to send: do not leave a half open connection behind
@@ -1092,6 +1134,82 @@ export class BleGattBridge {
     }
 
     /**
+     * Sends the connect request and waits for its answer. connected:true is the answer. A connected:false is the answer
+     * only if the firmware does not report its slots, or if the slot report asked for afterwards shows the address
+     * free: a late connected:false about the earlier connection leaves the slot of this attempt allocated.
+     *
+     * @param proxy - The proxy
+     * @param command - The command
+     * @param attempt - The attempt
+     * @param timeoutMs - How long to wait
+     */
+    private awaitConnect(
+        proxy: ProxyState,
+        command: GattCommand,
+        attempt: ConnectAttempt,
+        timeoutMs: number,
+    ): Promise<ApiMessage> {
+        return new Promise<ApiMessage>((resolve, reject) => {
+            const state: { timer: unknown; failure?: ApiMessage; abort?: (error: GatewayError) => void } = {
+                timer: undefined,
+            };
+            const finish = (settle: () => void): void => {
+                this.adapter.clearTimeout(state.timer);
+                if (state.abort) {
+                    attempt.pending.delete(state.abort);
+                }
+                attempt.onAnswer = undefined;
+                attempt.onSlots = undefined;
+                settle();
+            };
+            state.abort = (error: GatewayError): void => finish(() => reject(error));
+            attempt.pending.add(state.abort);
+            state.timer = this.adapter.setTimeout(
+                () =>
+                    finish(() =>
+                        reject(
+                            new GatewayError(
+                                'TIMEOUT',
+                                `The Bluetooth proxy did not answer the connect to ${command.mac} within ${timeoutMs} ms`,
+                            ),
+                        ),
+                    ),
+                timeoutMs,
+            );
+            attempt.onAnswer = message => {
+                if (message.connected === true || !proxy.reportsAllocated) {
+                    finish(() => resolve(message));
+                    return;
+                }
+                state.failure = message;
+                this.requestSlots(proxy);
+            };
+            attempt.onSlots = () => {
+                const failure = state.failure;
+                state.failure = undefined;
+                if (failure && !proxy.allocated.has(command.address)) {
+                    finish(() => resolve(failure));
+                }
+            };
+
+            const request = new pb.BluetoothDeviceRequest([
+                command.address,
+                pb.BluetoothDeviceRequestType.BLUETOOTH_DEVICE_REQUEST_TYPE_CONNECT_V3_WITHOUT_CACHE,
+            ]);
+            request.setHasAddressType(true);
+            request.setAddressType(command.addressType);
+            attempt.sent = true;
+            try {
+                proxy.client.connection.sendMessage(request);
+            } catch (error) {
+                finish(() =>
+                    reject(new GatewayError('NOT_CONNECTED', `Could not reach the Bluetooth proxy: ${String(error)}`)),
+                );
+            }
+        });
+    }
+
+    /**
      * @param proxy - The proxy
      * @param command - The command
      * @param connection - The connection
@@ -1103,10 +1221,10 @@ export class BleGattBridge {
     ): Promise<Record<string, never>> {
         proxy.connections.delete(command.address);
         this.abortPending(connection, `The connection to ${connection.mac} was closed`);
-        const confirmed = await this.within(this.sendDisconnect(proxy, command.address).done, TIMEOUTS_MS.disconnect);
-        if (!confirmed) {
-            // The next connect to the address waits for the confirmation (released())
-            this.adapter.log.debug(`${proxy.gatewayId} has not confirmed the disconnect of ${connection.mac} yet`);
+        const release = this.sendDisconnect(proxy, command.address, true);
+        if (!(await this.within(release.done, TIMEOUTS_MS.disconnect))) {
+            // The next connect to the address waits for the release (released())
+            this.adapter.log.debug(`${proxy.gatewayId} has not released the slot of ${connection.mac} yet`);
         }
         return {};
     }

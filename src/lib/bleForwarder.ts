@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Client, DeviceInfoResponse } from '@2colors/esphome-native-api';
 
 // Forwards the BLE advertisements ESPHome Bluetooth proxies receive to the ioBroker.ble adapter.
@@ -311,7 +312,9 @@ export class BleForwarder {
             // fallback keeps its suffix when the name is cut to 64 characters, and gets a number if it is taken itself.
             const name = id;
             const unique = (suffix: string): string => `${name.slice(0, Math.max(1, 64 - suffix.length))}${suffix}`;
-            const hostSuffix = `-${gatewayId(host, 'host')}`;
+            // At most 24 characters for the host, a longer one (e.g. a DNS name) becomes a short hash of it
+            const hostId = gatewayId(host, 'host');
+            const hostSuffix = `-${hostId.length <= 24 ? hostId : createHash('sha256').update(host).digest('hex').slice(0, 12)}`;
             let candidate = unique(hostSuffix);
             for (let n = 2; taken(candidate); n++) {
                 candidate = unique(`${hostSuffix}-${n}`);

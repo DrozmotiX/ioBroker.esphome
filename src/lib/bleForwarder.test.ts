@@ -530,6 +530,27 @@ describe('lib/bleForwarder', () => {
             expect(longIds[1]).to.match(/-192\.0\.2\.41$/);
             expect(longIds[1]).to.have.length(64);
             expect(new Set(longIds).size).to.equal(2);
+
+            // A host name longer than 62 characters: the ID stays within 64 characters and unique
+            const longHost = `${'h'.repeat(70)}.example`;
+            const sixth = new FakeClient();
+            const seventh = new FakeClient();
+            forwarder.attach(longHost, sixth.asClient());
+            forwarder.attach(`${longHost}2`, seventh.asClient());
+            forwarder.initialized(longHost, deviceInfo('proxy-og', PROXY_FLAGS));
+            forwarder.initialized(`${longHost}2`, deviceInfo('proxy-og', PROXY_FLAGS));
+            const hostIds = forwarder
+                .listGateways()
+                .filter(g => g.host.startsWith('hhh'))
+                .map(g => g.gatewayId);
+            expect(hostIds).to.have.length(2);
+            for (const id of hostIds) {
+                expect(id.length).to.be.at.most(64);
+                expect(id).to.match(/^[A-Za-z0-9_.-]+$/);
+            }
+            expect(new Set([...forwarder.listGateways().map(g => g.gatewayId)]).size).to.equal(
+                forwarder.listGateways().length,
+            );
         });
 
         it('keeps the devices apart', () => {
