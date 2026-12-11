@@ -2170,20 +2170,6 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                     });
                 }
             }
-
-            // Get all current states in adapter tree
-            const _states = await this.getObjectViewAsync('system', 'state', params);
-            // List all found states & compare with memory, delete unneeded states
-            // eslint-disable-next-line @typescript-eslint/no-for-in-array -- for...in kept: it also tolerates a missing (undefined) value
-            for (const currDevice in _states.rows) {
-                if (
-                    !this.createdStatesDetails[_states.rows[currDevice].id.replace(`esphome.0.`, ``)] &&
-                    _states.rows[currDevice].id.split('.')[2] === clientDetails[ip].deviceName
-                ) {
-                    this.log.debug(`[objectCleanup] Unknown State found, delete ${_states.rows[currDevice].id}`);
-                    // await this.delObjectAsync(_states.rows[currDevice].id);
-                }
-            }
         } catch (error) {
             this.errorHandler(`[objectCleanup]`, error);
         }
