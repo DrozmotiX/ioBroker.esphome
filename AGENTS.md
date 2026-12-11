@@ -18,8 +18,8 @@ Single-file adapter (`src/main.ts`, ~2700 lines) extending `@iobroker/adapter-co
 | `src/lib/dashboardRequirements.ts` | Python requirements of the dashboard (ESPHome, Pillow, ESPHome Device Builder)     |
 | `src/lib/deviceManagement.ts`      | ioBroker device manager (`@iobroker/dm-utils`): list / add / edit / delete devices |
 | `src/lib/discoveryOptions.ts`      | Options of the MDNS discovery for the listening address (IPv4 or IPv6 interface)   |
-| `src/lib/bleForwarder.ts`          | Forwards the BLE advertisements of Bluetooth proxies to ioBroker.ble               |
-| `src/lib/bleGattBridge.ts`         | Connections to BLE devices through Bluetooth proxies for ioBroker.ble (`gatt:*`)   |
+| `src/lib/bleForwarder.ts`          | Forwards the BLE advertisements of Bluetooth proxies to ioBroker.ble2              |
+| `src/lib/bleGattBridge.ts`         | Connections to BLE devices through Bluetooth proxies for ioBroker.ble2 (`gatt:*`)  |
 
 **Two optional subsystems run in-process alongside device connections:**
 
@@ -149,13 +149,13 @@ texts of `src/i18n` with their `%s` values in `args`; a unit test checks every s
 ## Bluetooth proxies (BLE forwarding)
 
 `BleForwarder` (`src/lib/bleForwarder.ts`) delivers the advertisements devices with `bluetooth_proxy` receive to
-ioBroker.ble over its gateway interface "ble-gateway/1" (types in `src/lib/gateway-protocol.ts` of ioBroker.ble):
-`sendTo('ble.0', 'gateway:advertisements', { gatewayId, items: [{ address, addressType, rssi, data }] })`, no callback.
-Enabled by the setting `bleForwardInstance` (`"ble.0"`, empty = off, `bleTargetInstance()`).
+ioBroker.ble2 over its gateway interface "ble-gateway/1" (types in `src/lib/gateway-protocol.ts` of ioBroker.ble2):
+`sendTo('ble2.0', 'gateway:advertisements', { gatewayId, items: [{ address, addressType, rssi, data }] })`, no callback.
+Enabled by the setting `bleForwardInstance` (`"ble2.0"`, empty = off, `bleTargetInstance()`; `ble.N` is still accepted).
 
-- The dependency points one way: this adapter knows ioBroker.ble, not the other way round. It passes the raw payload
+- The dependency points one way: this adapter knows ioBroker.ble2, not the other way round. It passes the raw payload
   (`data`, base64) on without parsing it; decoding, deduplication across proxies and "which devices are recorded" are
-  ioBroker.ble's business. Do not add Bluetooth knowledge here.
+  ioBroker.ble2's business. Do not add Bluetooth knowledge here.
 - `attach()` after `new Client()`, `initialized()` in the `initialized` event (subscribes with
   `connection.subscribeBluetoothAdvertisementService()`, every time: the subscription ends with the connection),
   `disconnected()` / `detach()` / `stop()` on disconnect, device removal and unload.
@@ -165,24 +165,26 @@ Enabled by the setting `bleForwardInstance` (`"ble.0"`, empty = off, `bleTargetI
 - The raw payload is read from `client.connection.frameHelper.on('message')`: the mapped events of the library
   (`ble`, `message.BluetoothLERawAdvertisementsResponse`) have the payload parsed and removed.
 - Advertisements are collected for 250 ms per proxy, the same payload of the same BLE device is sent once per batch, at
-  most 500 per message. The gateway ID is the ESPHome name (`gatewayId()`). An empty batch announces a proxy and is
-  repeated every 30 s while it receives nothing: ioBroker.ble takes a gateway offline after 60 s of silence.
+  most 500 per message. The gateway ID is the ESPHome name (`gatewayId()`); a second proxy with the same name gets
+  `<name>-<IP address>` and a warning, so two proxies never share a gateway. An empty batch announces a proxy and is
+  repeated after 30 s without a message, checked every 10 s, so never more than 40 s pass: ioBroker.ble2 takes a
+  gateway offline after 60 s of silence.
 - Tests: `src/lib/bleForwarder.test.ts` builds the messages with the protobuf classes of the library.
   `test/integrationTests/ble_forwarding_tests.js` runs the adapter against `fakeBluetoothProxy.js` (plaintext native
-  API on `127.0.0.1:6053`, the host platform of the E2E device has no Bluetooth) and reads the messages sent to `ble.0`.
+  API on `127.0.0.1:6053`, the host platform of the E2E device has no Bluetooth) and reads the messages sent to the target instance.
 
 ### GATT connections (`BleGattBridge`, stage 2 of the gateway interface)
 
-`BleGattBridge` (`src/lib/bleGattBridge.ts`) lets ioBroker.ble connect to BLE devices through proxies whose feature
-flags have bit 1 (active connections). The binding specification is `docs/spec-phase-2-gatt.md` in the ioBroker.ble
-repository (`SimonFischer04/ioBroker.ble`), part C is this adapter.
+`BleGattBridge` (`src/lib/bleGattBridge.ts`) lets ioBroker.ble2 connect to BLE devices through proxies whose feature
+flags have bit 1 (active connections). The binding specification is `docs/spec-phase-2-gatt.md` in the ioBroker.ble2
+repository (`SimonFischer04/ioBroker.ble2`), part C is this adapter.
 
 - It uses the proxies `BleForwarder` subscribed (`listGateways()`, `findGateway()`), same target instance. It
   announces them with `gateway:announce` (with callback, payload `{ protocol, gateways }`, each gateway with
   `gatewayId`, `connect`, `freeSlots`, `slotLimit`) every 30 s and whenever the free slots change
   (`SubscribeBluetoothConnectionsFreeRequest`).
-  The answer carries the `epoch` (start time) of ioBroker.ble: a new epoch, `gatt:connect` with a new epoch or
-  `system.adapter.<target>.alive` = false close all connections ioBroker.ble opened.
+  The answer carries the `epoch` (start time) of ioBroker.ble2: a new epoch, `gatt:connect` with a new epoch or
+  `system.adapter.<target>.alive` = false close all connections ioBroker.ble2 opened.
 - It answers `gatt:connect|disconnect|getServices|read|write|writeDescriptor|subscribe` (only from the target instance, else
   `INVALID_PAYLOAD`) with `{ error: null, result }` or `{ error: { code, message } }`, and sends
   `gateway:connectionState` (connection ended without being asked) and `gateway:notification` without callback.
@@ -193,17 +195,27 @@ repository (`SimonFischer04/ioBroker.ble`), part C is this adapter.
 - Answers after the mapping of the library: `uuid` is a UUID with dashes **or an empty string** when the device set
   `shortUuid` instead (canonical UUID = `shortUuid` as 8 hex digits + `-0000-1000-8000-00805f9b34fb`), `data` is
   base64, `address` a number (`macFromAddress()` for the MAC).
-- `gatt:writeSequence` (phase 4, `docs/spec-phase-4-pvvx-ota.md` in ioBroker.ble): up to
+- `gatt:writeSequence` (phase 4, `docs/spec-phase-4-pvvx-ota.md` in ioBroker.ble2): up to
   `MAX_WRITE_SEQUENCE_LENGTH` (64) writes to one handle in order, then optionally one read. Announced as
   `features: ['writeSequence']` for proxies that can connect. Writes with response wait for each confirmation, writes
   without response go out directly; `WRITE_SEQUENCE_GAP_MS` (0) adds a pause between them if real hardware needs it.
-  The first failed write ends the sequence, the message says after how many writes.
+  The first failed write ends the sequence, the message says after how many writes. The whole sequence ends after
+  `WRITE_SEQUENCE_DEADLINE_MS` (25 s) at the latest with `TIMEOUT`, below the 30 s ioBroker.ble2 waits, so no write
+  goes out after the caller gave up.
+- Connection lifecycle per proxy: `connections` (open), `connecting` (attempts in flight) and `closing` (disconnects
+  waiting for their confirmation, fulfilled by it or after `TIMEOUTS_MS.disconnect`). Cleanup (`alive` = false, new
+  epoch, `stop()`) closes the open connections and cancels the attempts; a connection the proxy completes after its
+  attempt was given up is disconnected as soon as its answer arrives. A connect waits until every disconnect of the
+  proxy is confirmed: the proxy ignores requests while it disconnects, and its free slots still count those
+  connections. A proxy that is lost or initialized again drops all of it.
+- `data` must be strict base64 (whole groups of four, padding only at the end): `A` or `==` are rejected instead of
+  being written as an empty value.
 - `gatt:subscribe` only sends `BluetoothGATTNotifyRequest`, so the proxy passes the notifications on. With V3
   connections the client must also write the CCCD (`00002902-…`), as `bleak-esphome` does: ioBroker.ble2 does that
   itself with `gatt:writeDescriptor` (`BluetoothGATTWriteDescriptorRequest`, confirmed by `BluetoothGATTWriteResponse`).
   This adapter has no Bluetooth knowledge of its own. **Not verified on hardware.**
 - Tests: `src/lib/bleGattBridge.test.ts` (fake connection, answers built with the `pb` classes).
-  `test/integrationTests/ble_gatt_tests.js` plays ble.0 against `fakeBluetoothProxy.js`, which answers the GATT
+  `test/integrationTests/ble_gatt_tests.js` plays the BLE adapter against `fakeBluetoothProxy.js`, which answers the GATT
   requests (one pvvx-like service 0x1f10 / characteristic 0x1f1f, 3 slots). Its services response is encoded by hand:
   google-protobuf 4 cannot read the packed UUID list `setUuidList()` would write.
 

@@ -40,12 +40,18 @@ const MAX_WRITE_SEQUENCE_ENTRY = 512;
  * real hardware, see docs/spec-phase-4-pvvx-ota.md (H3) in ioBroker.ble.
  */
 export const WRITE_SEQUENCE_GAP_MS = 0;
+/**
+ * A gatt:writeSequence ends after this long at the latest, with TIMEOUT. Below the 30 s ioBroker.ble2 waits for
+ * the answer (docs/spec-phase-4-pvvx-ota.md, part A), so no write goes out after it gave up.
+ */
+export const WRITE_SEQUENCE_DEADLINE_MS = 25000;
 
 /** How long ioBroker.ble may take to answer "gateway:announce" */
 const ANNOUNCE_ANSWER_TIMEOUT_MS = 10000;
 
 const MAC_REGEX = /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/;
-const BASE64_REGEX = /^[A-Za-z0-9+/]*={0,2}$/;
+/** Strict base64: whole groups of four characters, padding only at the end. "A" or "==" are rejected. */
+const BASE64_REGEX = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
 /** Error codes of the gateway interface */
 export type GatewayErrorCode =
@@ -161,8 +167,13 @@ interface ProxyState {
     slotLimit?: number;
     /** Open connections by address (48 bit number) */
     connections: Map<number, BleConnection>;
-    /** Addresses a disconnect was sent for and whose confirmation has not arrived yet */
-    disconnecting: Set<number>;
+    /** Connection attempts whose answer has not arrived yet, by address. Aborted by the cleanup. */
+    connecting: Map<number, BleConnection>;
+    /**
+     * Disconnects whose confirmation has not arrived yet, by address. The promise is fulfilled by the confirmation
+     * or after TIMEOUTS_MS.disconnect; connects wait for it, the proxy ignores requests while it disconnects.
+     */
+    closing: Map<number, { done: Promise<void>; finish: () => void }>;
 }
 
 /** A validated gatt:* command */
@@ -241,8 +252,13 @@ export class BleGattBridge {
     /**
      * @param adapter - The adapter instance
      * @param forwarder - The forwarder of advertisements, it knows the proxies and the target instance
+     * @param now - Current time in ms, replaced in tests
      */
-    public constructor(adapter: BleGattBridgeAdapter, forwarder: BleForwarder) {
+    public constructor(
+        adapter: BleGattBridgeAdapter,
+        forwarder: BleForwarder,
+        private readonly now: () => number = () => Date.now(),
+    ) {
         this.adapter = adapter;
         this.forwarder = forwarder;
         if (this.target) {
@@ -266,7 +282,12 @@ export class BleGattBridge {
         if (!this.target) {
             return;
         }
-        this.proxies.delete(host);
+        const previous = this.proxies.get(host);
+        if (previous) {
+            // The proxy was initialized again: its connections and attempts are gone with the old API connection
+            this.proxies.delete(host);
+            this.dropProxy(previous, `The Bluetooth proxy ${previous.gatewayId} was initialized again`);
+        }
         if (((deviceInfo?.bluetoothProxyFeatureFlags ?? 0) & FEATURE_ACTIVE_CONNECTIONS) === 0) {
             return;
         }
@@ -280,7 +301,8 @@ export class BleGattBridge {
             client: gateway.client,
             gatewayId: gateway.gatewayId,
             connections: new Map(),
-            disconnecting: new Set(),
+            connecting: new Map(),
+            closing: new Map(),
         });
         this.listen(gateway.client, host);
         try {
@@ -309,12 +331,28 @@ export class BleGattBridge {
             return;
         }
         this.proxies.delete(host);
+        this.dropProxy(proxy, `The connection to the Bluetooth proxy ${proxy.gatewayId} was lost`);
+    }
+
+    /**
+     * Forgets everything about a proxy whose API connection ended: the proxy closes its BLE connections itself
+     *
+     * @param proxy - The proxy
+     * @param message - Why, for the requests that are rejected
+     */
+    private dropProxy(proxy: ProxyState, message: string): void {
         for (const connection of proxy.connections.values()) {
             this.reportEnded(proxy, connection);
-            this.abortPending(connection, `The connection to the Bluetooth proxy ${proxy.gatewayId} was lost`);
+            this.abortPending(connection, message);
         }
         proxy.connections.clear();
-        proxy.disconnecting.clear();
+        for (const attempt of proxy.connecting.values()) {
+            this.abortPending(attempt, message);
+        }
+        proxy.connecting.clear();
+        for (const { finish } of [...proxy.closing.values()]) {
+            finish();
+        }
     }
 
     /**
@@ -436,25 +474,56 @@ export class BleGattBridge {
         this.epoch = epoch;
     }
 
-    /** Closes all connections without waiting and without reporting them */
+    /**
+     * Closes all connections without waiting and without reporting them, and aborts the connection attempts. An
+     * attempt the proxy completes anyway is closed when its answer arrives (see listen()).
+     */
     private disconnectAll(): void {
         for (const proxy of this.proxies.values()) {
             for (const [address, connection] of proxy.connections) {
-                this.sendDisconnect(proxy, address);
+                void this.sendDisconnect(proxy, address);
                 this.abortPending(connection, `The connection to ${connection.mac} was closed`);
             }
             proxy.connections.clear();
+            for (const attempt of proxy.connecting.values()) {
+                this.abortPending(attempt, `The connection attempt to ${attempt.mac} was cancelled`);
+            }
+            proxy.connecting.clear();
         }
     }
 
     /**
-     * Sends the request to disconnect, without waiting for the confirmation
+     * Sends the request to disconnect. The promise is fulfilled when the proxy confirmed it or after
+     * TIMEOUTS_MS.disconnect, it never rejects. A disconnect that is already waiting for its confirmation is
+     * sent again and shares the promise.
      *
      * @param proxy - The proxy
      * @param address - Address of the BLE device
      */
-    private sendDisconnect(proxy: ProxyState, address: number): void {
-        proxy.disconnecting.add(address);
+    private sendDisconnect(proxy: ProxyState, address: number): Promise<void> {
+        let closing = proxy.closing.get(address);
+        if (!closing) {
+            let resolve!: () => void;
+            const entry = {
+                done: new Promise<void>(r => (resolve = r)),
+                timer: undefined as unknown,
+                finish: (): void => {
+                    this.adapter.clearTimeout(entry.timer);
+                    if (proxy.closing.get(address) === entry) {
+                        proxy.closing.delete(address);
+                    }
+                    resolve();
+                },
+            };
+            entry.timer = this.adapter.setTimeout(() => {
+                this.adapter.log.debug(
+                    `${proxy.gatewayId} did not confirm the disconnect of ${macFromAddress(address)}`,
+                );
+                entry.finish();
+            }, TIMEOUTS_MS.disconnect);
+            proxy.closing.set(address, entry);
+            closing = entry;
+        }
         try {
             proxy.client.connection.sendMessage(
                 new pb.BluetoothDeviceRequest([
@@ -464,7 +533,9 @@ export class BleGattBridge {
             );
         } catch (error) {
             this.adapter.log.debug(`Could not send the disconnect to ${proxy.gatewayId}: ${String(error)}`);
+            closing.finish();
         }
+        return closing.done;
     }
 
     /**
@@ -529,10 +600,22 @@ export class BleGattBridge {
 
         connection.on('message.BluetoothDeviceConnectionResponse', (message: ApiMessage) => {
             const proxy = this.proxies.get(host);
-            if (!proxy || proxy.client !== client || message.connected === true) {
+            if (!proxy || proxy.client !== client) {
                 return;
             }
             const address = Number(message.address);
+            if (message.connected === true) {
+                if (!proxy.connections.has(address) && !proxy.connecting.has(address)) {
+                    // A connection nobody waits for any more (cancelled, timed out): it must not occupy a slot
+                    this.adapter.log.debug(
+                        `${proxy.gatewayId} connected to ${macFromAddress(address)} after the request was given up, disconnecting`,
+                    );
+                    void this.sendDisconnect(proxy, address);
+                }
+                return;
+            }
+            // Confirms a disconnect this adapter sent, if one is waiting
+            proxy.closing.get(address)?.finish();
             const bleConnection = proxy.connections.get(address);
             if (!bleConnection) {
                 return;
@@ -797,45 +880,54 @@ export class BleGattBridge {
         if (stale) {
             // ioBroker.ble does not know this connection any more
             proxy.connections.delete(command.address);
-            this.sendDisconnect(proxy, command.address);
+            void this.sendDisconnect(proxy, command.address);
             this.abortPending(stale, `The connection to ${stale.mac} was replaced`);
         }
-        if (proxy.freeSlots === 0) {
-            throw new GatewayError('NO_FREE_SLOT', `${proxy.gatewayId} has no free connection slot`);
+        if (proxy.connecting.has(command.address)) {
+            throw new GatewayError('CONNECT_FAILED', `${proxy.gatewayId} is already connecting to ${command.mac}`);
         }
 
-        const request = new pb.BluetoothDeviceRequest([
-            command.address,
-            pb.BluetoothDeviceRequestType.BLUETOOTH_DEVICE_REQUEST_TYPE_CONNECT_V3_WITHOUT_CACHE,
-        ]);
-        request.setHasAddressType(true);
-        request.setAddressType(command.addressType);
-
+        const attempt: BleConnection = { mac: command.mac, pending: new Set() };
+        proxy.connecting.set(command.address, attempt);
         let response: ApiMessage;
         try {
+            // The proxy ignores requests while it disconnects, and its free slots still count those connections
+            const closing = [...proxy.closing.values()].map(c => c.done);
+            if (closing.length > 0) {
+                await Promise.all(closing);
+            }
+            if (proxy.connecting.get(command.address) !== attempt) {
+                throw new GatewayError('NOT_CONNECTED', `The connection attempt to ${command.mac} was cancelled`);
+            }
+            if (closing.length === 0 && proxy.freeSlots === 0) {
+                throw new GatewayError('NO_FREE_SLOT', `${proxy.gatewayId} has no free connection slot`);
+            }
+
+            const request = new pb.BluetoothDeviceRequest([
+                command.address,
+                pb.BluetoothDeviceRequestType.BLUETOOTH_DEVICE_REQUEST_TYPE_CONNECT_V3_WITHOUT_CACHE,
+            ]);
+            request.setHasAddressType(true);
+            request.setAddressType(command.addressType);
             response = await this.request<ApiMessage>(
                 proxy.client,
                 request,
                 'BluetoothDeviceConnectionResponse',
-                r => {
-                    if (Number(r.address) !== command.address) {
-                        return false;
-                    }
-                    // The confirmation of the disconnect sent for a stale connection does not answer this request
-                    if (r.connected !== true && proxy.disconnecting.delete(command.address)) {
-                        return false;
-                    }
-                    return true;
-                },
+                r => Number(r.address) === command.address,
                 () => false,
                 TIMEOUTS_MS.connect,
+                attempt,
             );
         } catch (error) {
             if (error instanceof GatewayError && error.code === 'TIMEOUT') {
                 // Do not leave a half open connection behind
-                this.sendDisconnect(proxy, command.address);
+                void this.sendDisconnect(proxy, command.address);
             }
             throw error;
+        } finally {
+            if (proxy.connecting.get(command.address) === attempt) {
+                proxy.connecting.delete(command.address);
+            }
         }
 
         if (response.connected !== true) {
@@ -844,7 +936,6 @@ export class BleGattBridge {
                 `${proxy.gatewayId} could not connect to ${command.mac} (error ${String(response.error)})`,
             );
         }
-        proxy.disconnecting.delete(command.address);
         proxy.connections.set(command.address, { mac: command.mac, pending: new Set() });
         const mtu = typeof response.mtu === 'number' && response.mtu > 0 ? response.mtu : 23;
         return { mtu };
@@ -862,26 +953,7 @@ export class BleGattBridge {
     ): Promise<Record<string, never>> {
         proxy.connections.delete(command.address);
         this.abortPending(connection, `The connection to ${connection.mac} was closed`);
-        proxy.disconnecting.add(command.address);
-        try {
-            await this.request(
-                proxy.client,
-                new pb.BluetoothDeviceRequest([
-                    command.address,
-                    pb.BluetoothDeviceRequestType.BLUETOOTH_DEVICE_REQUEST_TYPE_DISCONNECT,
-                ]),
-                'BluetoothDeviceConnectionResponse',
-                r => Number(r.address) === command.address && r.connected !== true,
-                () => false,
-                TIMEOUTS_MS.disconnect,
-            );
-        } catch (error) {
-            this.adapter.log.debug(
-                `${proxy.gatewayId} did not confirm the disconnect of ${connection.mac}: ${String(error)}`,
-            );
-        } finally {
-            proxy.disconnecting.delete(command.address);
-        }
+        await this.sendDisconnect(proxy, command.address);
         return {};
     }
 
@@ -924,15 +996,21 @@ export class BleGattBridge {
      * @param proxy - The proxy
      * @param command - The command
      * @param connection - The connection
+     * @param timeoutMs - How long to wait for the proxy
      */
-    private async read(proxy: ProxyState, command: GattCommand, connection: BleConnection): Promise<{ data: string }> {
+    private async read(
+        proxy: ProxyState,
+        command: GattCommand,
+        connection: BleConnection,
+        timeoutMs: number = TIMEOUTS_MS.read,
+    ): Promise<{ data: string }> {
         const response = await this.request<ApiMessage>(
             proxy.client,
             new pb.BluetoothGATTReadRequest([command.address, command.handle]),
             'BluetoothGATTReadResponse',
             r => Number(r.address) === command.address && r.handle === command.handle,
             error => error.address === command.address && error.handle === command.handle,
-            TIMEOUTS_MS.read,
+            timeoutMs,
             connection,
         );
         return { data: typeof response.data === 'string' ? response.data : '' };
@@ -942,11 +1020,13 @@ export class BleGattBridge {
      * @param proxy - The proxy
      * @param command - The command
      * @param connection - The connection
+     * @param timeoutMs - How long to wait for the proxy
      */
     private async write(
         proxy: ProxyState,
         command: GattCommand,
         connection: BleConnection,
+        timeoutMs: number = TIMEOUTS_MS.write,
     ): Promise<Record<string, never>> {
         const message = new pb.BluetoothGATTWriteRequest([
             command.address,
@@ -968,7 +1048,7 @@ export class BleGattBridge {
             'BluetoothGATTWriteResponse',
             r => Number(r.address) === command.address && r.handle === command.handle,
             error => error.address === command.address && error.handle === command.handle,
-            TIMEOUTS_MS.write,
+            timeoutMs,
             connection,
         );
         return {};
@@ -987,17 +1067,34 @@ export class BleGattBridge {
         connection: BleConnection,
     ): Promise<{ written: number; data?: string }> {
         const total = command.sequence.length;
+        const deadline = this.now() + WRITE_SEQUENCE_DEADLINE_MS;
         const ended = (written: number): GatewayError =>
             new GatewayError(
                 'NOT_CONNECTED',
                 `The connection to ${command.mac} ended after ${written} of ${total} writes`,
             );
+        /**
+         * Time left until the deadline; TIMEOUT once it has passed
+         *
+         * @param written - Writes done so far, for the message
+         */
+        const remaining = (written: number): number => {
+            const left = deadline - this.now();
+            if (left <= 0) {
+                throw new GatewayError(
+                    'TIMEOUT',
+                    `The write sequence took longer than ${WRITE_SEQUENCE_DEADLINE_MS} ms, stopped after ${written} of ${total} writes`,
+                );
+            }
+            return left;
+        };
         for (const [written, data] of command.sequence.entries()) {
             if (proxy.connections.get(command.address) !== connection) {
                 throw ended(written);
             }
+            const timeoutMs = Math.min(TIMEOUTS_MS.write, remaining(written));
             try {
-                await this.write(proxy, { ...command, data }, connection);
+                await this.write(proxy, { ...command, data }, connection, timeoutMs);
             } catch (error) {
                 if (error instanceof GatewayError) {
                     throw new GatewayError(error.code, `${error.message} after ${written} of ${total} writes`);
@@ -1014,7 +1111,7 @@ export class BleGattBridge {
         if (!command.readAfter) {
             return { written: total };
         }
-        const { data } = await this.read(proxy, command, connection);
+        const { data } = await this.read(proxy, command, connection, Math.min(TIMEOUTS_MS.read, remaining(total)));
         return { written: total, data };
     }
 

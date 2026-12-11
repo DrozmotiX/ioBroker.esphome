@@ -460,11 +460,14 @@ describe('lib/bleForwarder', () => {
             let now = 1000;
             forwarder = new BleForwarder(adapter, 'ble.0', { now: () => now });
             connectProxy();
-            expect([...adapter.intervals.values()].map(timer => timer.ms)).to.deep.equal([30000]);
+            // Checked every 10 s: never more than 40 s between two messages, ioBroker.ble2 waits 60 s
+            expect([...adapter.intervals.values()].map(timer => timer.ms)).to.deep.equal([10000]);
 
             // Something was sent recently: nothing to do
-            now += 20000;
-            adapter.runIntervals();
+            for (let i = 0; i < 2; i++) {
+                now += 10000;
+                adapter.runIntervals();
+            }
             expect(adapter.sent).to.deep.equal([]);
 
             now += 10000;
@@ -476,6 +479,25 @@ describe('lib/bleForwarder', () => {
             now += 60000;
             adapter.runIntervals();
             expect(adapter.sent).to.have.length(1);
+        });
+
+        it('gives proxies with the same name different gateway IDs', () => {
+            const other = new FakeClient();
+            forwarder.attach(HOST, client.asClient());
+            forwarder.attach('192.0.2.21', other.asClient());
+            forwarder.initialized(HOST, deviceInfo('proxy-og', PROXY_FLAGS));
+            forwarder.initialized('192.0.2.21', deviceInfo('proxy-og', PROXY_FLAGS));
+
+            expect(forwarder.listGateways().map(g => [g.host, g.gatewayId])).to.deep.equal([
+                [HOST, 'proxy-og'],
+                ['192.0.2.21', 'proxy-og-192.0.2.21'],
+            ]);
+            expect(forwarder.findGateway('proxy-og-192.0.2.21')?.host).to.equal('192.0.2.21');
+            expect(adapter.warnings.some(w => w.includes('both named "proxy-og"'))).to.equal(true);
+
+            // The same proxy initialized again keeps its own name
+            forwarder.initialized(HOST, deviceInfo('proxy-og', PROXY_FLAGS));
+            expect(forwarder.findGateway('proxy-og')?.host).to.equal(HOST);
         });
 
         it('keeps the devices apart', () => {

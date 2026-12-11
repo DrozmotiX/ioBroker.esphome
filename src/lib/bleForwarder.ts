@@ -73,7 +73,8 @@ export interface BleForwarderOptions {
     flushIntervalMs: number;
     /**
      * A gateway that received nothing for this long sends an empty batch, so ioBroker.ble knows it is still
-     * there. ioBroker.ble considers a gateway offline after 60 seconds without a message.
+     * there. ioBroker.ble considers a gateway offline after 60 seconds without a message. It is checked every
+     * third of this time, so the longest gap is 4/3 of it (40 s), well below the 60 s.
      */
     heartbeatIntervalMs: number;
     /** Current time in ms, replaced in tests */
@@ -270,7 +271,11 @@ export class BleForwarder {
         client.connection.frameHelper.on('message', (message: ApiMessage) => this.onApiMessage(gateway, message));
 
         if (this.heartbeatTimer === undefined) {
-            this.heartbeatTimer = this.adapter.setInterval(() => this.heartbeat(), this.options.heartbeatIntervalMs);
+            // Checking only every heartbeatIntervalMs could leave almost twice that between two messages
+            this.heartbeatTimer = this.adapter.setInterval(
+                () => this.heartbeat(),
+                Math.max(1, Math.floor(this.options.heartbeatIntervalMs / 3)),
+            );
         }
     }
 
@@ -297,7 +302,17 @@ export class BleForwarder {
             return;
         }
 
-        gateway.id = gatewayId(deviceInfo?.name, host);
+        let id = gatewayId(deviceInfo?.name, host);
+        const clash = [...this.gateways.values()].find(other => other !== gateway && other.id === id);
+        if (clash) {
+            // Two proxies with the same name would be one gateway in ioBroker.ble2 and get each other's commands
+            const unique = gatewayId(`${id}-${host}`, host);
+            this.adapter.log.warn(
+                `The Bluetooth proxies ${clash.host} and ${host} are both named "${id}". ${host} is forwarded as gateway "${unique}"; give the devices unique names in ESPHome.`,
+            );
+            id = unique;
+        }
+        gateway.id = id;
         try {
             gateway.client.connection.subscribeBluetoothAdvertisementService();
         } catch (error) {
