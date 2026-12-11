@@ -32,6 +32,7 @@ exports.runTests = function (suite) {
                         ESPHomeDashboardEnabled: true,
                         ESPHomeDashboardPort: 6052,
                         ESPHomeDashboardVersion: 'Always last available',
+                        ESPHomeDashboardGitHubToken: process.env.GITHUB_TOKEN ?? '',
                         PillowVersion: 'Always last available',
                     },
                 });

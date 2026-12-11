@@ -549,9 +549,6 @@ class Dashboard {
                 const useDeviceBuilder = usesDeviceBuilder(useDashBoardVersion);
 
                 try {
-                    // This environment is adapter-managed; suppress pip's manual upgrade notices.
-                    // Autopy's setup commands and later Python processes inherit this setting.
-                    process.env.PIP_DISABLE_PIP_VERSION_CHECK = '1';
                     const { getVenv } = await import('autopy');
                     let python;
                     try {
@@ -623,7 +620,11 @@ class Dashboard {
                     this.logLogin();
                     this.dashboardProcess = python(command, args, {
                         buffer: false,
-                        env: { NO_COLOR: '1', ...dashboardCredentials(this.adapter.config) },
+                        env: {
+                            NO_COLOR: '1',
+                            PIP_DISABLE_PIP_VERSION_CHECK: '1',
+                            ...dashboardCredentials(this.adapter.config),
+                        },
                     });
 
                     this.log.debug(`espHomeDashboard_Process ${JSON.stringify(this.dashboardProcess)}`);
@@ -969,7 +970,7 @@ class Dashboard {
     private async fetchAndCacheDashboardVersions(): Promise<string[]> {
         const cacheState = '_ESPHomeDashboard.versionCache';
         try {
-            const token = process.env.GITHUB_TOKEN;
+            const token = this.adapter.config.ESPHomeDashboardGitHubToken?.trim();
             const response = await fetch(
                 'https://api.github.com/repos/esphome/esphome/releases',
                 token ? { headers: { Authorization: `Bearer ${token}` } } : undefined,
@@ -1121,7 +1122,9 @@ class Dashboard {
         python: Awaited<ReturnType<typeof getVenv>>,
     ): Promise<Record<string, string | undefined>> {
         try {
-            const { stdout } = await python('python', ['-m', 'pip', 'list', '--format', 'json']);
+            const { stdout } = await python('python', ['-m', 'pip', 'list', '--format', 'json'], {
+                env: { PIP_DISABLE_PIP_VERSION_CHECK: '1' },
+            });
             const packages = JSON.parse(String(stdout)) as { name: string; version: string }[];
             return Object.fromEntries(packages.map(({ name, version }) => [name.toLowerCase(), version]));
         } catch (error) {

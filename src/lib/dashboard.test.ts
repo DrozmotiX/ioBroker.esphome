@@ -165,6 +165,20 @@ describe('Dashboard version requests', () => {
         YamlFileManager.migrateDirectory = migrateDirectory;
     });
 
+    it('authenticates release lookups only when the instance has a GitHub token', async () => {
+        const authorizations: (string | null)[] = [];
+        globalThis.fetch = (_input, options) => {
+            authorizations.push(new Headers(options?.headers).get('Authorization'));
+            return Promise.resolve(Response.json([{ name: '2026.11.0' }]));
+        };
+        for (const token of [' example-token ', ' ', undefined]) {
+            const config = { ...native, ESPHomeDashboardGitHubToken: token };
+            const dashboard = new Dashboard(createAdapter(config, null, logs));
+            await dashboard.getDashboardVersionDropDown();
+        }
+        expect(authorizations).to.deep.equal(['Bearer example-token', null, null]);
+    });
+
     it('skips all version requests at disabled startup and loads each dropdown on demand', async () => {
         const urls: string[] = [];
         globalThis.fetch = input => {

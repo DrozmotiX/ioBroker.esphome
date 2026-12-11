@@ -209,6 +209,7 @@
     "ESPHomeDashboardUrl": "",
     "ESPHomeDashboardUsername": "",
     "ESPHomeDashboardPassword": "",
+    "ESPHomeDashboardGitHubToken": "",
     "ignoredDevices": [
       {
         "IP-Address": "192.168.0.1",
@@ -218,10 +219,12 @@
     ]
   },
   "encryptedNative": [
-    "ESPHomeDashboardPassword"
+    "ESPHomeDashboardPassword",
+    "ESPHomeDashboardGitHubToken"
   ],
   "protectedNative": [
-    "ESPHomeDashboardPassword"
+    "ESPHomeDashboardPassword",
+    "ESPHomeDashboardGitHubToken"
   ],
   "objects": [],
   "notifications": [

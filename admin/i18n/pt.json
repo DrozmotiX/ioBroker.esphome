@@ -101,6 +101,8 @@
     "tabDashboardLegacyHint": "O painel do ESPHome precisa de alguns minutos para iniciar, na primeira inicialização ou após uma mudança de versão ainda mais. Se um erro for exibido abaixo, aguarde um momento e recarregue a página. Atualize o admin para 8.0.12 ou mais recente para ver o progresso da inicialização aqui.",
     "lblDashboardUsername": "Nome de utilizador do ESPHome Dashboard",
     "hlpDashboardUsername": "Deixe o nome de utilizador e a palavra-passe vazios para usar o painel sem login (padrão)",
+    "lblDashboardGitHubToken": "Token do GitHub (opcional)",
+    "hlpDashboardGitHubToken": "Aumenta o limite de solicitações à API do GitHub ao consultar as versões do ESPHome.",
     "lblDashboardPassword": "Palavra-passe do ESPHome Dashboard",
     "hlpDashboardPassword": "Guardada encriptada. Aplicada no próximo arranque do painel",
     "errDashboardLogin": "Defina o nome de utilizador e a palavra-passe, ou deixe ambos vazios",
