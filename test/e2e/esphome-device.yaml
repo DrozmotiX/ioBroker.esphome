@@ -107,6 +107,22 @@ output:
           - logger.log:
                 format: 'Light output %.2f'
                 args: ['state']
+    - platform: template
+      id: e2e_ct_brightness
+      type: float
+      write_action: []
+    - platform: template
+      id: e2e_ct_temperature
+      type: float
+      write_action: []
+    - platform: template
+      id: e2e_cold_white
+      type: float
+      write_action: []
+    - platform: template
+      id: e2e_warm_white
+      type: float
+      write_action: []
 
 light:
     - platform: monochromatic
@@ -116,6 +132,20 @@ light:
       effects:
           - pulse:
                 name: 'E2E Pulse'
+    - platform: color_temperature
+      name: 'E2E Color Temperature Light'
+      brightness: e2e_ct_brightness
+      color_temperature: e2e_ct_temperature
+      cold_white_color_temperature: 160 mireds
+      warm_white_color_temperature: 500 mireds
+      default_transition_length: 0s
+    - platform: cwww
+      name: 'E2E Cold Warm White Light'
+      cold_white: e2e_cold_white
+      warm_white: e2e_warm_white
+      cold_white_color_temperature: 160 mireds
+      warm_white_color_temperature: 500 mireds
+      default_transition_length: 0s
 
 cover:
     - platform: template
