@@ -209,8 +209,7 @@ This adapter can optionally integrate the ESPHome Dashboard into ioBroker's admi
 
 - Enable "Native Integration of ESPHome Dashboard" in adapter settings
 - Uses integrated Python environment (no external setup required)
-- Dashboard runs on port 6052 by default
-- Set Dashboard IP to `127.0.0.1:6052` for admin integration
+- Enter the ioBroker host’s IP address or hostname in **Dashboard IP** (e.g., `192.168.1.10`). Set the dashboard port separately under **Advanced**. The default is `6052`.
 
 **Option 1b: Built-in Dashboard in Docker (beta)**
 
@@ -277,6 +276,8 @@ Using the integrated dashboard when the iobroker is using https currently requir
     4. it should look something like this:
        ![ESPHomeDashboardUrl.png](admin/img/ESPHomeDashboardUrl.png)
     5. if you run the dashboard on an external host, you can also use the url to an external dashboard instance here
+
+Changing the dashboard address or port regenerates the HTTP URL. Use those fields to recover from an incorrect URL. If you use an HTTPS proxy, enter its full URL after setting the address and port.
 
 ## How to use this adapter
 
@@ -566,6 +567,7 @@ If you like my work, please consider a personal donation
 - (@SimonFischer04) **NEW**: Bluetooth proxies with `bluetooth_proxy: active: true` let the BLE adapter connect to BLE devices (read, write, notifications), e.g. to set the clock of a thermometer. Needs a BLE adapter that supports connections through gateways
 - (@SimonFischer04) **NEW**: Bluetooth proxies support the command `gatt:writeSequence` of the BLE adapter, which it uses for firmware updates of pvvx thermometers, and `gatt:writeDescriptor`, with which it switches notifications on
 - (@SimonFischer04) **NEW**: The instances of the BLE adapter under its current name ioBroker.ble2 (`ble2.0`, ...) can be selected as target
+- **FIXED**: Light `colorTemperature` reads and writes now use ESPHome’s native mired values (#582). Update scripts and scenes that compensate for the old scaling. For example, write `370` for 370 mireds.
 - **FIXED**: ioBroker now acknowledges local TextSensor writes for existing display scripts while the device is connected (#590). Use an ESPHome `text:` entity to send a value to the device.
 - (@DutchmanNL) **FIXED**: A wrong API password is logged once per outage instead of on every reconnect attempt (#586)
 - (@DutchmanNL) **FIXED**: When the ESPHome Dashboard cannot create its configuration directory, the error is logged with its cause and, for a permission error, the hint to run `iobroker fix` (#585)

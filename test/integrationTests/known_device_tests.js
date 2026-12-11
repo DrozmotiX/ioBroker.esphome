@@ -131,6 +131,16 @@ exports.runTests = function (suite) {
             expect(obj.common.role).to.equal('info.status');
         });
 
+        it('adds an unreachable indicator to an existing offline device', async () => {
+            const info = `${NAMESPACE}.${DEVICE_NAME}.info`;
+            const online = await harness.states.getStateAsync(`${info}._online`);
+            const unreachable = await harness.states.getStateAsync(`${info}.unreachable`);
+            const object = await harness.objects.getObjectAsync(`${info}.unreachable`);
+            expect(online).to.include({ val: false, ack: true });
+            expect(unreachable).to.include({ val: true, ack: true });
+            expect(object.common.role).to.equal('indicator.maintenance.unreach');
+        });
+
         it('advertises read-only agent help and answers it over the message bus', async function () {
             this.timeout(60000);
 
