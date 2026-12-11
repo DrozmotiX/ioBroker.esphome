@@ -31,6 +31,87 @@ describe('YAML File Management', () => {
         });
     });
 
+    describe('directory chosen in the settings', () => {
+        const dataDir = '/opt/iobroker/iobroker-data';
+
+        it('uses iobroker-data/esphome.<instance> while none is chosen', () => {
+            for (const configured of ['', '   ', undefined, null, 5]) {
+                expect(YamlFileManager.resolveConfigDirectory(dataDir, 1, configured, 'linux')).to.deep.equal({
+                    dir: '/opt/iobroker/iobroker-data/esphome.1',
+                    custom: false,
+                });
+            }
+        });
+
+        it('uses the chosen directory, normalized, a relative one relative to the data directory', () => {
+            expect(YamlFileManager.resolveConfigDirectory(dataDir, 0, ' /srv/esphome/ ', 'linux')).to.deep.equal({
+                dir: '/srv/esphome',
+                custom: true,
+            });
+            expect(YamlFileManager.resolveConfigDirectory(dataDir, 0, '/srv/./a/../esphome', 'linux').dir).to.equal(
+                '/srv/esphome',
+            );
+            expect(YamlFileManager.resolveConfigDirectory(dataDir, 0, 'esphome-yaml', 'linux').dir).to.equal(
+                '/opt/iobroker/iobroker-data/esphome-yaml',
+            );
+            // the default directory chosen explicitly
+            expect(YamlFileManager.resolveConfigDirectory(dataDir, 0, `${dataDir}/esphome.0`, 'linux').dir).to.equal(
+                '/opt/iobroker/iobroker-data/esphome.0',
+            );
+        });
+
+        it('refuses the root, the data directory, the folders above it and the file storage', () => {
+            expect(YamlFileManager.checkConfigDirectory('/', dataDir, 'linux')).to.include('root of the file system');
+            expect(YamlFileManager.checkConfigDirectory(dataDir, dataDir, 'linux')).to.include(
+                'ioBroker data directory',
+            );
+            expect(YamlFileManager.checkConfigDirectory('/opt/iobroker', dataDir, 'linux')).to.include(
+                'ioBroker data directory',
+            );
+            expect(YamlFileManager.checkConfigDirectory('/opt', dataDir, 'linux')).to.include(
+                'ioBroker data directory',
+            );
+            expect(YamlFileManager.checkConfigDirectory(`${dataDir}/files`, dataDir, 'linux')).to.include(
+                'file storage',
+            );
+            expect(YamlFileManager.checkConfigDirectory(`${dataDir}/files/esphome.0`, dataDir, 'linux')).to.include(
+                'file storage',
+            );
+            expect(() => YamlFileManager.resolveConfigDirectory(dataDir, 0, '..', 'linux')).to.throw(
+                'The ESPHome configuration directory /opt/iobroker cannot be used, it contains the ioBroker data directory',
+            );
+        });
+
+        it('accepts directories next to the data directory or with a similar name', () => {
+            for (const dir of [
+                '/opt/esphome',
+                '/opt/iobroker/esphome',
+                '/opt/iobroker-data',
+                `${dataDir}/files2`,
+                '/home/pi/esphome',
+            ]) {
+                expect(YamlFileManager.checkConfigDirectory(dir, dataDir, 'linux'), dir).to.equal('');
+            }
+        });
+
+        it('compares Windows paths without case', () => {
+            const winData = 'C:\\ioBroker\\iobroker-data';
+            expect(YamlFileManager.checkConfigDirectory('C:\\', winData, 'win32')).to.include(
+                'root of the file system',
+            );
+            expect(YamlFileManager.checkConfigDirectory('c:\\iobroker', winData, 'win32')).to.include(
+                'ioBroker data directory',
+            );
+            expect(
+                YamlFileManager.checkConfigDirectory('C:\\IOBROKER\\iobroker-data\\Files\\x', winData, 'win32'),
+            ).to.include('file storage');
+            expect(YamlFileManager.checkConfigDirectory('D:\\esphome', winData, 'win32')).to.equal('');
+            expect(YamlFileManager.resolveConfigDirectory(winData, 0, 'D:\\esphome\\', 'win32').dir).to.equal(
+                'D:\\esphome',
+            );
+        });
+    });
+
     describe('migrateLegacyDirectory()', () => {
         let root: string;
 

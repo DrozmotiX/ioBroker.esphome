@@ -599,6 +599,21 @@
 							"validatorErrorText": "errPythonVersion",
 							"validatorNoSaveOnError": true
 						},
+						// Directory of the YAML files for the dashboard (process and container) and the YAML file management,
+						// iobroker-data/esphome.<instance> while empty. Checked by checkConfigDirectory() in src/lib/yamlFileManager.ts.
+						// diskSelector needs admin >= 8.3.11 (globalDependencies in io-package.json)
+						"ESPHomeConfigDirectory": {
+							"newLine": true,
+							"type": "diskSelector",
+							"mode": "folder",
+							"xs": 12,
+							"sm": 12,
+							"md": 12,
+							"lg": 8,
+							"xl": 8,
+							"label": "lblESPHomeConfigDirectory",
+							"help": "hlpESPHomeConfigDirectory"
+						},
 						"ESPHomeDashboardUrl": {
 							"type": "text",
 							"xs": 12,

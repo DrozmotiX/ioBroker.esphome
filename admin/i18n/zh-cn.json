@@ -103,5 +103,7 @@
     "errDashboardLogin": "请同时设置用户名和密码，或将两者都留空",
     "lblPythonVersion": "Python 版本",
     "hlpPythonVersion": "仪表板环境的 Python，可以是版本 (3.13.2) 或范围 (3.12 = 最新的 3.12.x)。更改版本后，下次启动时会重新创建环境。默认值：3.13.2",
+    "lblESPHomeConfigDirectory": "YAML 目录",
+    "hlpESPHomeConfigDirectory": "仪表板和 YAML 文件管理使用的 YAML 文件目录。留空：iobroker-data/esphome.<实例>。ioBroker 用户需要读写权限。不包含在 BackItUp 的 ESPHome 备份中，请自行备份",
     "errPythonVersion": "无效的 Python 版本，例如 3.13.2 或 3.12"
 }

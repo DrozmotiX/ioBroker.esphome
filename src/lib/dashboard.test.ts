@@ -153,16 +153,20 @@ function createAdapter(config: Record<string, unknown>, plugin: DockerPlugin | n
 describe('Dashboard version requests', () => {
     const fetch = globalThis.fetch;
     const migrateDirectory = YamlFileManager.migrateDirectory;
+    const getDirectory = YamlFileManager.getDirectory;
     let logs: Logs;
 
     beforeEach(() => {
         logs = { info: [], timers: [], callbacks: [], warn: [], error: [], connectionUpdates: 0, states: {} };
         YamlFileManager.migrateDirectory = () => tmpdir();
+        // adapter-core cannot be loaded without js-controller
+        YamlFileManager.getDirectory = () => ({ dir: tmpdir(), custom: false });
     });
 
     afterEach(() => {
         globalThis.fetch = fetch;
         YamlFileManager.migrateDirectory = migrateDirectory;
+        YamlFileManager.getDirectory = getDirectory;
     });
 
     it('skips all version requests at disabled startup and loads each dropdown on demand', async () => {
@@ -242,6 +246,41 @@ describe('Dashboard version requests', () => {
         expect(logs.warn.filter(warning => warning.includes('GitHub API rate limit reached'))).to.have.length(1);
         expect(logs.error).to.deep.equal([]);
     });
+
+    it('does not start the dashboard when the chosen YAML directory cannot be used', async () => {
+        globalThis.fetch = () => Promise.resolve(Response.json([]));
+        YamlFileManager.getDirectory = () => {
+            throw new Error('The ESPHome configuration directory / cannot be used, it is the root of the file system');
+        };
+        const config = { ...native, ESPHomeDashboardEnabled: true, ESPHomeDashboardDocker: true };
+        const dashboard = new Dashboard(createAdapter(config, null, logs));
+        let started = false;
+        dashboard.startDockerContainer = () => {
+            started = true;
+            return Promise.resolve();
+        };
+        dashboard.removeLeftoverContainer = () => Promise.resolve();
+
+        await dashboard.start();
+        expect(started).to.equal(false);
+        expect(logs.states['_ESPHomeDashboard.status']).to.equal('failed');
+        expect(logs.error).to.deep.equal([
+            'The ESPHome configuration directory / cannot be used, it is the root of the file system',
+        ]);
+    });
+
+    it('names a chosen YAML directory and the backup it is not part of', async () => {
+        globalThis.fetch = () => Promise.resolve(Response.json([]));
+        YamlFileManager.getDirectory = () => ({ dir: '/srv/esphome', custom: true });
+        const dashboard = new Dashboard(createAdapter({ ...native, ESPHomeDashboardEnabled: false }, null, logs));
+        dashboard.removeLeftoverContainer = () => Promise.resolve();
+
+        await dashboard.start();
+        expect(logs.states['_ESPHomeDashboard.status']).to.equal('disabled');
+        const lines = logs.info.filter(msg => msg.includes('/srv/esphome'));
+        expect(lines).to.have.length(1);
+        expect(lines[0]).to.include('BackItUp');
+    });
 });
 
 describe('ESPHome Dashboard in Docker', () => {
@@ -275,10 +314,14 @@ describe('ESPHome Dashboard in Docker', () => {
      *
      * @param config - adapter configuration
      * @param plugin - docker plugin
+     * @param custom - the YAML directory counts as chosen in the settings
      */
-    function createDashboard(config: Record<string, unknown>, plugin: DockerPlugin | null): Dashboard {
+    function createDashboard(config: Record<string, unknown>, plugin: DockerPlugin | null, custom = false): Dashboard {
         const dashboard = new Dashboard(createAdapter(config, plugin, logs));
-        dashboard.getConfigDirectory = (): string => path.join(dir, 'esphome.0');
+        dashboard.getConfigDirectory = (): { dir: string; custom: boolean } => ({
+            dir: path.join(dir, 'esphome.0'),
+            custom,
+        });
         return dashboard;
     }
 
@@ -388,6 +431,58 @@ describe('ESPHome Dashboard in Docker', () => {
         const script = container.command?.[1];
         expect(script).to.include('setpriv --reuid="$IOBROKER_UID" --regid="$IOBROKER_GID"');
         expect(script).to.include('exec /entrypoint.sh "$@"');
+    });
+
+    it('hands /config over to the user of the instance only in the directory of the instance', async () => {
+        const config = { ...native, ESPHomeDashboardEnabled: true, ESPHomeDashboardDocker: true };
+        const plugin = await createDockerPlugin(config);
+
+        await createDashboard(config, plugin).startDockerContainer('2026.6.5');
+
+        const [container] = plugin.configurations;
+        expect(container.environment).to.not.have.property('IOBROKER_KEEP_CONFIG_OWNER');
+        const script = container.command?.[1] ?? '';
+        // the chown of /config is skipped for a directory chosen in the settings
+        expect(script).to.match(/if \[ "\$IOBROKER_KEEP_CONFIG_OWNER" != 1 \]; then\s+find \/config /);
+    });
+
+    it('mounts a directory chosen in the settings without handing it over', async () => {
+        const config = { ...native, ESPHomeDashboardEnabled: true, ESPHomeDashboardDocker: true };
+        const plugin = await createDockerPlugin(config);
+
+        await createDashboard(config, plugin, true).startDockerContainer('2026.6.5');
+
+        const [container] = plugin.configurations;
+        expect(container.environment?.IOBROKER_KEEP_CONFIG_OWNER).to.equal('1');
+        expect(container.mounts?.[0]).to.deep.equal({
+            type: 'bind',
+            source: path.join(dir, 'esphome.0'),
+            target: '/config',
+        });
+        expect(logs.error).to.deep.equal([]);
+        expect(plugin.readyCalls).to.equal(1);
+    });
+
+    it('does not start the container when the ioBroker user cannot write the chosen directory', async function () {
+        if (process.platform === 'win32' || !process.getuid?.()) {
+            // file modes do not apply on Windows or to root
+            this.skip();
+        }
+        const config = { ...native, ESPHomeDashboardEnabled: true, ESPHomeDashboardDocker: true };
+        const plugin = await createDockerPlugin(config);
+        const configDir = path.join(dir, 'esphome.0');
+        await fsPromises.mkdir(configDir);
+        await fsPromises.chmod(configDir, 0o555);
+        try {
+            await createDashboard(config, plugin, true).startDockerContainer('2026.6.5');
+        } finally {
+            await fsPromises.chmod(configDir, 0o755);
+        }
+
+        expect(plugin.readyCalls).to.equal(0);
+        expect(logs.error).to.have.length(1);
+        expect(logs.error[0]).to.include('EACCES').and.to.include('read and write permission');
+        expect(logs.states['_ESPHomeDashboard.status']).to.equal('failed');
     });
 
     it('passes the login to the container', async () => {
@@ -1050,6 +1145,24 @@ describe('ensureConfigDirectory', () => {
         const errors = lines.filter(line => line.level === 'error');
         expect(errors).to.have.length(1);
         expect(errors[0].message).to.include('ENOTDIR');
+        expect(errors[0].message).not.to.include('iobroker fix');
+    });
+
+    it('refuses a chosen directory the ioBroker user cannot write, without "iobroker fix"', async function () {
+        if (process.platform === 'win32' || !process.getuid?.()) {
+            this.skip();
+        }
+        await fsPromises.chmod(dir, 0o555);
+        try {
+            expect(await ensureConfigDirectory(dir, log, true)).to.be.false;
+            // the default directory is not checked: the container hands it over to the ioBroker user
+            expect(await ensureConfigDirectory(dir, log)).to.be.true;
+        } finally {
+            await fsPromises.chmod(dir, 0o755);
+        }
+        const errors = lines.filter(line => line.level === 'error');
+        expect(errors).to.have.length(1);
+        expect(errors[0].message).to.include('EACCES').and.to.include('read and write permission');
         expect(errors[0].message).not.to.include('iobroker fix');
     });
 

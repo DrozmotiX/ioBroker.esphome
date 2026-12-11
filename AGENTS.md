@@ -12,7 +12,7 @@ Single-file adapter (`src/main.ts`, ~2700 lines) extending `@iobroker/adapter-co
 | ---------------------------------- | ---------------------------------------------------------------------------------- |
 | `src/lib/helpers.ts`               | `DeviceInfo` / `ClientDetails` classes – one instance per ESP device               |
 | `src/lib/stateAttr.ts`             | Human-readable metadata for ioBroker state objects (name, role, type)              |
-| `src/lib/yamlFileManager.ts`       | Upload/download/delete YAML config files for the ESPHome directory                 |
+| `src/lib/yamlFileManager.ts`       | Upload/download/delete YAML config files for the ESPHome directory, which one      |
 | `src/lib/dashboardApi.ts`          | Dashboard API helpers                                                              |
 | `src/lib/dashboard.ts`             | ESPHome Dashboard: versions, config migration, process start / stop                |
 | `src/lib/dashboardRequirements.ts` | Python requirements of the dashboard (ESPHome, Pillow, ESPHome Device Builder)     |
@@ -208,6 +208,13 @@ The adapter itself calls `https://api.github.com/repos/esphome/esphome/releases`
   Only applied with both set, the dashboard is unprotected by default.
 - "Clear Autopy Cache" button triggers `clearAutopyCache()` → `fs.rmSync(~/.cache/autopy, recursive)`.
 - Config migration: `migrateConfig()` converts legacy `ESPHomeDashboardIP` + port → `ESPHomeDashboardUrl`.
+- YAML directory: `iobroker-data/esphome.<instance>`, or the advanced setting `ESPHomeConfigDirectory` (`diskSelector`,
+  admin >= 8.3.11, relative paths relative to the data directory). `YamlFileManager.getDirectory()` resolves it for the
+  dashboard process, the container mount and the YAML file management; `checkConfigDirectory()` refuses `/`, the data directory,
+  the directories above it and `iobroker-data/files`. `Dashboard.checkConfigDirectory()` checks it once in `start()` (status
+  `failed` when unusable) and logs a chosen one, as BackItUp only backs up `iobroker-data/esphome.*`. For a chosen directory the
+  container gets `IOBROKER_KEEP_CONFIG_OWNER=1`, so the script in `docker-compose.yaml` does not chown `/config`, and
+  `ensureConfigDirectory(dir, log, true)` checks that the ioBroker user can read and write it instead.
 
 ## Removed settings
 

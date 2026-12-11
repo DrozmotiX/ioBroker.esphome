@@ -180,7 +180,7 @@
     ],
     "globalDependencies": [
       {
-        "admin": ">=7.8.20"
+        "admin": ">=8.3.11"
       }
     ],
     "licenseInformation": {
@@ -193,6 +193,7 @@
     "PillowVersion": "Auto Detect",
     "DeviceBuilderVersion": "Auto Detect",
     "PythonVersion": "3.13.2",
+    "ESPHomeConfigDirectory": "",
     "offlineNotifications": false,
     "offlineNotificationDelay": 120,
     "reconnectInterval": 30,
