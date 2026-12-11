@@ -52,7 +52,7 @@
     "lblConnectDetails-Line-3": "La API nativa de ESPHome se basa en un protocolo TCP personalizado que utiliza buffers de protocolo. ",
     "lblConnectIobroker": "ioBroker se comunica directamente mediante API nativa en lugar de MQTT para brindarle la mejor experiencia posible y soporte de claves de cifrado (recomendado) en lugar de contraseñas API/MQTT",
     "lblConnectionBehavior": "Comportamiento de conexión para dispositivos conocidos",
-    "lblBleForwarding": "Proxies Bluetooth",
+    "lblBleForwarding": "Proxies Bluetooth (Beta)",
     "lblBleForwardInstance": "Reenviar anuncios BLE a",
     "lblDashboardLink": "Introduce aquí solo la dirección IP o el nombre de host del panel de ESPHome. Configura el puerto por separado en «Avanzado». Si ioBroker.web u otro proxy inverso sirve el panel mediante HTTPS, introduce la URL completa con https:// en «URL del panel de ESPHome», en «Avanzado».",
     "lblDeleteYamlButton": "Eliminar archivo",

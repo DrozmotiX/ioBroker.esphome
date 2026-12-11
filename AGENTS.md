@@ -152,6 +152,8 @@ texts of `src/i18n` with their `%s` values in `args`; a unit test checks every s
 ioBroker.ble2 over its gateway interface "ble-gateway/1" (types in `src/lib/gateway-protocol.ts` of ioBroker.ble2):
 `sendTo('ble2.0', 'gateway:advertisements', { gatewayId, items: [{ address, addressType, rssi, data }] })`, no callback.
 Enabled by the setting `bleForwardInstance` (`"ble2.0"`, empty = off, `bleTargetInstance()`; `ble.N` is still accepted).
+Beta: the setting and its header have `expertMode: true` in `jsonConfig.json5` until the feature is tested with real
+hardware; the docs say it is only visible in expert mode.
 
 - The dependency points one way: this adapter knows ioBroker.ble2, not the other way round. It passes the raw payload
   (`data`, base64) on without parsing it; decoding, deduplication across proxies and "which devices are recorded" are

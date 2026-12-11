@@ -516,8 +516,9 @@ distributed in the house then work like one receiver with a long range, without 
 
 2. Install the BLE adapter (ioBroker.ble2) in a version that accepts advertisements from other adapters. If the ioBroker host has no
    Bluetooth hardware, disable "Use the Bluetooth adapter of this host" in its settings.
-3. In the main settings of this adapter, select the instance of the BLE adapter under **Forward BLE advertisements
-   to**. Nothing is forwarded while no instance is selected.
+3. Turn on the expert mode of the admin. In the main settings of this adapter, select the instance of the BLE adapter
+   under **Bluetooth proxies (Beta)** → **Forward BLE advertisements to**. Nothing is forwarded while no instance is
+   selected. The feature is in beta and only shown in expert mode until it is tested with real hardware.
 
 Every proxy shows up in the BLE adapter as a gateway named after the device, e.g. `esphome.0:proxy-og`. Which BLE
 devices are recorded is decided there ("Accept new devices", monitored services), this adapter passes on everything the
@@ -561,7 +562,7 @@ If you like my work, please consider a personal donation
 -->
 ### __WORK IN PROGRESS__
 
-- (@SimonFischer04) **NEW**: Bluetooth proxies: the BLE advertisements devices with the `bluetooth_proxy` component receive can be forwarded to the BLE adapter (ioBroker.ble2), which decodes them (BTHome, Xiaomi, RuuviTag, ...). Select its instance under "Forward BLE advertisements to" in the main settings; nothing is forwarded by default
+- (@SimonFischer04) **NEW**: Bluetooth proxies: the BLE advertisements devices with the `bluetooth_proxy` component receive can be forwarded to the BLE adapter (ioBroker.ble2), which decodes them (BTHome, Xiaomi, RuuviTag, ...). Select its instance under "Forward BLE advertisements to" in the main settings; nothing is forwarded by default. Beta: the setting is only shown in expert mode until the feature is tested with real hardware
 - (@SimonFischer04) **NEW**: Bluetooth proxies with `bluetooth_proxy: active: true` let the BLE adapter connect to BLE devices (read, write, notifications), e.g. to set the clock of a thermometer. Needs a BLE adapter that supports connections through gateways
 - (@SimonFischer04) **NEW**: Bluetooth proxies support the command `gatt:writeSequence` of the BLE adapter, which it uses for firmware updates of pvvx thermometers, and `gatt:writeDescriptor`, with which it switches notifications on
 - (@SimonFischer04) **NEW**: The instances of the BLE adapter under its current name ioBroker.ble2 (`ble2.0`, ...) can be selected as target

@@ -52,7 +52,7 @@
     "lblConnectDetails-Line-3": "Нативний API ESPHome базується на власному протоколі TCP з використанням protocol buffers. Визначення структури даних протоколу можна знайти тут:",
     "lblConnectIobroker": "ioBroker зв'язується безпосередньо через нативний API замість MQTT, щоб забезпечити найкращу взаємодію та підтримку ключів шифрування (рекомендовано) замість паролів API/MQTT",
     "lblConnectionBehavior": "Поведінка з'єднання для відомих пристроїв",
-    "lblBleForwarding": "Bluetooth-проксі",
+    "lblBleForwarding": "Bluetooth-проксі (Beta)",
     "lblBleForwardInstance": "Пересилати BLE-оголошення до",
     "lblDashboardLink": "Вкажіть тут лише IP-адресу або ім’я хоста панелі ESPHome. Порт задайте окремо в розширених налаштуваннях. Якщо ioBroker.web або інший зворотний проксі надає доступ до панелі через HTTPS, введіть там повну адресу з https:// у полі «URL інформаційної панелі ESPHome».",
     "lblDeleteYamlButton": "Видалити файл",
