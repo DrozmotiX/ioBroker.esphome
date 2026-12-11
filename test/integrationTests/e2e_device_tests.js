@@ -41,6 +41,7 @@ const PLACEHOLDER_STATES = ['_online', '_connectionState', '_connectionStatus'].
     state => `${NAMESPACE}.Initialisation needed.info.${state}`,
 );
 const ONLINE_STATE = `${DEVICE_PREFIX}.info._online`;
+const UNREACHABLE_STATE = `${DEVICE_PREFIX}.info.unreachable`;
 const CONNECTION_STATE = `${NAMESPACE}.info.connection`;
 const CONNECTED_DEVICES_STATE = `${NAMESPACE}.info.connectedDevices`;
 
@@ -534,8 +535,18 @@ exports.runTests = function (suite) {
             it('marks the device offline when it disappears and reconnects when it is back', async function () {
                 this.timeout(180000);
 
+                await waitForAckedState(harness, UNREACHABLE_STATE, val => val === false, 'to be false while online');
+                const unreachable = await harness.objects.getObjectAsync(UNREACHABLE_STATE);
+                expect(unreachable.common).to.include({
+                    role: 'indicator.maintenance.unreach',
+                    type: 'boolean',
+                    read: true,
+                    write: false,
+                });
+
                 await device.stop();
                 await waitForAckedState(harness, ONLINE_STATE, val => val === false, 'to be false', 30000);
+                await waitForAckedState(harness, UNREACHABLE_STATE, val => val === true, 'to be true while offline');
                 await waitForAckedState(harness, CONNECTED_DEVICES_STATE, val => val === '', 'to be empty', 10000);
                 // The adapter itself still runs without a connected device
                 await waitForAckedState(harness, CONNECTION_STATE, val => val === true, 'to stay true', 10000);
@@ -549,6 +560,7 @@ exports.runTests = function (suite) {
                 const restartedAt = Date.now();
                 await device.start();
                 await waitForAckedState(harness, ONLINE_STATE, val => val === true, 'to be true again', 60000);
+                await waitForAckedState(harness, UNREACHABLE_STATE, val => val === false, 'to be false after reconnect');
                 await waitForAckedState(
                     harness,
                     CONNECTED_DEVICES_STATE,
