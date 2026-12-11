@@ -303,14 +303,23 @@ export class BleForwarder {
         }
 
         let id = gatewayId(deviceInfo?.name, host);
-        const clash = [...this.gateways.values()].find(other => other !== gateway && other.id === id);
+        const taken = (candidate: string): Gateway | undefined =>
+            [...this.gateways.values()].find(other => other !== gateway && other.id === candidate);
+        const clash = taken(id);
         if (clash) {
-            // Two proxies with the same name would be one gateway in ioBroker.ble2 and get each other's commands
-            const unique = gatewayId(`${id}-${host}`, host);
+            // Two proxies with the same name would be one gateway in ioBroker.ble2 and get each other's commands. The
+            // fallback keeps its suffix when the name is cut to 64 characters, and gets a number if it is taken itself.
+            const name = id;
+            const unique = (suffix: string): string => `${name.slice(0, Math.max(1, 64 - suffix.length))}${suffix}`;
+            const hostSuffix = `-${gatewayId(host, 'host')}`;
+            let candidate = unique(hostSuffix);
+            for (let n = 2; taken(candidate); n++) {
+                candidate = unique(`${hostSuffix}-${n}`);
+            }
             this.adapter.log.warn(
-                `The Bluetooth proxies ${clash.host} and ${host} are both named "${id}". ${host} is forwarded as gateway "${unique}"; give the devices unique names in ESPHome.`,
+                `The Bluetooth proxies ${clash.host} and ${host} are both named "${name}". ${host} is forwarded as gateway "${candidate}"; give the devices unique names in ESPHome.`,
             );
-            id = unique;
+            id = candidate;
         }
         gateway.id = id;
         try {

@@ -168,7 +168,8 @@ hardware; the docs say it is only visible in expert mode.
   (`ble`, `message.BluetoothLERawAdvertisementsResponse`) have the payload parsed and removed.
 - Advertisements are collected for 250 ms per proxy, the same payload of the same BLE device is sent once per batch, at
   most 500 per message. The gateway ID is the ESPHome name (`gatewayId()`); a second proxy with the same name gets
-  `<name>-<IP address>` and a warning, so two proxies never share a gateway. An empty batch announces a proxy and is
+  `<name>-<IP address>` (cut so the suffix stays within 64 characters, with `-2`, `-3`, ... if that is taken too) and
+  a warning, so two proxies never share a gateway. An empty batch announces a proxy and is
   repeated after 30 s without a message, checked every 10 s, so never more than 40 s pass: ioBroker.ble2 takes a
   gateway offline after 60 s of silence.
 - Tests: `src/lib/bleForwarder.test.ts` builds the messages with the protobuf classes of the library.
@@ -204,12 +205,18 @@ repository (`SimonFischer04/ioBroker.ble2`), part C is this adapter.
   The first failed write ends the sequence, the message says after how many writes. The whole sequence ends after
   `WRITE_SEQUENCE_DEADLINE_MS` (25 s) at the latest with `TIMEOUT`, below the 30 s ioBroker.ble2 waits, so no write
   goes out after the caller gave up.
-- Connection lifecycle per proxy: `connections` (open), `connecting` (attempts in flight) and `closing` (disconnects
-  waiting for their confirmation, fulfilled by it or after `TIMEOUTS_MS.disconnect`). Cleanup (`alive` = false, new
-  epoch, `stop()`) closes the open connections and cancels the attempts; a connection the proxy completes after its
-  attempt was given up is disconnected as soon as its answer arrives. A connect waits until every disconnect of the
-  proxy is confirmed: the proxy ignores requests while it disconnects, and its free slots still count those
-  connections. A proxy that is lost or initialized again drops all of it.
+- Connection lifecycle per proxy: `connections` (open), `connecting` (attempts in flight, `sent` once the request went
+  to the proxy), `closing` (disconnects waiting for their confirmation) and `abandoned` (connect requests that were
+  sent and given up, waiting for their answer). Only messages of the proxy fulfill `closing` and `abandoned`, never a
+  timeout: a connect to an address waits until both are clear for it (`released()`), otherwise the proxy ignores it
+  or an old answer is taken for the new one. An unconfirmed disconnect is sent again after `TIMEOUTS_MS.disconnect`,
+  not earlier (two confirmations could come). Cleanup (`alive` = false, new epoch, `stop()`) closes the open
+  connections, cancels the attempts and disconnects those already sent (`giveUp()`); a connection completed after
+  its attempt was given up is disconnected when its answer arrives. Other addresses' disconnects only hold slots and
+  are waited for at most `TIMEOUTS_MS.disconnect`. Everything of one `gatt:connect` (release and connect) ends
+  after `CONNECT_DEADLINE_MS` (20 s, below the 25 s of ioBroker.ble2); with less than 2 s left no connect is
+  started. `gatt:disconnect` answers after the confirmation or `TIMEOUTS_MS.disconnect`. A proxy that is lost or
+  initialized again drops all of it.
 - `data` must be strict base64 (whole groups of four, padding only at the end): `A` or `==` are rejected instead of
   being written as an empty value.
 - `gatt:subscribe` only sends `BluetoothGATTNotifyRequest`, so the proxy passes the notifications on. With V3

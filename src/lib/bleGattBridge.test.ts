@@ -5,6 +5,7 @@ import { BleForwarder } from './bleForwarder';
 import {
     ANNOUNCE_INTERVAL_MS,
     BleGattBridge,
+    CONNECT_DEADLINE_MS,
     WRITE_SEQUENCE_DEADLINE_MS,
     type BleGattBridgeAdapter,
 } from './bleGattBridge';
@@ -132,7 +133,11 @@ class FakeAdapter implements BleGattBridgeAdapter {
         this.sent.push({ instance, command, message, callback, options });
     }
 
-    public setTimeout(callback: () => void): number {
+    /** The durations of the timers started, in order */
+    public readonly timeoutMs: number[] = [];
+
+    public setTimeout(callback: () => void, ms = 0): number {
+        this.timeoutMs.push(ms);
         const id = this.nextTimer++;
         this.timeouts.set(id, callback);
         return id;
@@ -212,6 +217,10 @@ describe('lib/bleGattBridge => BleGattBridge', () => {
 
     /** Current time of the bridge, see WRITE_SEQUENCE_DEADLINE_MS */
     let now = 0;
+    const CONNECT = pb.BluetoothDeviceRequestType.BLUETOOTH_DEVICE_REQUEST_TYPE_CONNECT_V3_WITHOUT_CACHE;
+    const DISCONNECT = pb.BluetoothDeviceRequestType.BLUETOOTH_DEVICE_REQUEST_TYPE_DISCONNECT;
+    /** The device requests sent to the proxy as [address, request type] */
+    const requests = (): unknown[][] => client.sentOf('BluetoothDeviceRequest').map(r => [r.address, r.requestType]);
 
     async function connect(address = DEVICE, numeric = DEVICE_ADDRESS, epoch = 1000): Promise<any> {
         const answer = command('gatt:connect', { gatewayId: 'proxy-og', address, addressType: 'public', epoch });
@@ -781,15 +790,151 @@ describe('lib/bleGattBridge => BleGattBridge', () => {
             addressType: 'public',
             epoch: 1000,
         });
+        client.sent.length = 0;
         bridge.handleStateChange('system.adapter.ble.0.alive', { val: false } as ioBroker.State);
         expect((await answer).error.code).to.equal('NOT_CONNECTED');
+        // The request already went to the proxy: it is disconnected right away
+        expect(requests()).to.deep.equal([[DEVICE_ADDRESS, DISCONNECT]]);
 
-        // The proxy connects anyway: the connection belongs to nobody and must not occupy a slot
-        client.sent.length = 0;
+        // The proxy connects anyway: answered by the disconnect already sent, not by a second one
         client.connectionResponse(DEVICE_ADDRESS, true, 185);
-        expect(client.sentOf('BluetoothDeviceRequest').map(r => [r.address, r.requestType])).to.deep.equal([
-            [DEVICE_ADDRESS, pb.BluetoothDeviceRequestType.BLUETOOTH_DEVICE_REQUEST_TYPE_DISCONNECT],
+        expect(requests()).to.deep.equal([[DEVICE_ADDRESS, DISCONNECT]]);
+        // After TIMEOUTS_MS.disconnect without confirmation, a new connect sends it again before anything else
+        now += 5000;
+        const again = command('gatt:connect', {
+            gatewayId: 'proxy-og',
+            address: DEVICE,
+            addressType: 'public',
+            epoch: 1000,
+        });
+        await tick();
+        expect(requests()).to.deep.equal([
+            [DEVICE_ADDRESS, DISCONNECT],
+            [DEVICE_ADDRESS, DISCONNECT],
         ]);
+        client.connectionResponse(DEVICE_ADDRESS, false);
+        await tick();
+        expect(requests().at(-1)).to.deep.equal([DEVICE_ADDRESS, CONNECT]);
+        client.connectionResponse(DEVICE_ADDRESS, true, 185);
+        expect(await again).to.deep.equal({ error: null, result: { mtu: 185 } });
+    });
+
+    it('lets a new epoch reconnect the same device only after the old attempt was answered and released', async () => {
+        const old = command('gatt:connect', {
+            gatewayId: 'proxy-og',
+            address: DEVICE,
+            addressType: 'public',
+            epoch: 1000,
+        });
+        client.sent.length = 0;
+        const fresh = command('gatt:connect', {
+            gatewayId: 'proxy-og',
+            address: DEVICE,
+            addressType: 'public',
+            epoch: 2000,
+        });
+        expect((await old).error.code).to.equal('NOT_CONNECTED');
+        await tick();
+        // Only the disconnect of the old attempt, no new connect yet
+        expect(requests()).to.deep.equal([[DEVICE_ADDRESS, DISCONNECT]]);
+
+        // The late answer of the old attempt is not taken for the new one
+        client.connectionResponse(DEVICE_ADDRESS, true, 100);
+        await tick();
+        expect(requests()).to.deep.equal([[DEVICE_ADDRESS, DISCONNECT]]);
+
+        // The confirmation of the disconnect releases the address
+        client.connectionResponse(DEVICE_ADDRESS, false);
+        await tick();
+        expect(requests().at(-1)).to.deep.equal([DEVICE_ADDRESS, CONNECT]);
+        client.connectionResponse(DEVICE_ADDRESS, true, 185);
+        expect(await fresh).to.deep.equal({ error: null, result: { mtu: 185 } });
+    });
+
+    it('does not take a late disconnect confirmation for the answer to the next connect', async () => {
+        await connect();
+        const closed = command('gatt:disconnect', { gatewayId: 'proxy-og', address: DEVICE });
+        adapter.expireTimeouts();
+        // Answered without confirmation
+        expect(await closed).to.deep.equal({ error: null, result: {} });
+
+        client.sent.length = 0;
+        const answer = command('gatt:connect', {
+            gatewayId: 'proxy-og',
+            address: DEVICE,
+            addressType: 'public',
+            epoch: 1000,
+        });
+        await tick();
+        // Not released yet: no connect is sent
+        expect(requests()).to.deep.equal([]);
+        // The late confirmation releases it, and is not the answer to the connect
+        client.connectionResponse(DEVICE_ADDRESS, false);
+        await tick();
+        expect(requests()).to.deep.equal([[DEVICE_ADDRESS, CONNECT]]);
+        client.connectionResponse(DEVICE_ADDRESS, true, 185);
+        expect(await answer).to.deep.equal({ error: null, result: { mtu: 185 } });
+    });
+
+    it('fails a connect when the release of the previous connection is never confirmed', async () => {
+        await connect();
+        const closed = command('gatt:disconnect', { gatewayId: 'proxy-og', address: DEVICE });
+        adapter.expireTimeouts();
+        await closed;
+
+        client.sent.length = 0;
+        const answer = command('gatt:connect', {
+            gatewayId: 'proxy-og',
+            address: DEVICE,
+            addressType: 'public',
+            epoch: 1000,
+        });
+        await tick();
+        now += CONNECT_DEADLINE_MS;
+        adapter.expireTimeouts();
+        const result = await answer;
+        expect(result.error.code).to.equal('CONNECT_FAILED');
+        expect(result.error.message).to.include('not confirmed');
+        expect(requests().filter(r => r[1] === CONNECT)).to.deep.equal([]);
+    });
+
+    it('keeps waiting for the release and connecting within one deadline', async () => {
+        await connect();
+        const closed = command('gatt:disconnect', { gatewayId: 'proxy-og', address: DEVICE });
+        adapter.expireTimeouts();
+        await closed;
+
+        const answer = command('gatt:connect', {
+            gatewayId: 'proxy-og',
+            address: DEVICE,
+            addressType: 'public',
+            epoch: 1000,
+        });
+        await tick();
+        // The release takes long: only the rest of the deadline is left for the connect
+        now += CONNECT_DEADLINE_MS - 3000;
+        adapter.timeoutMs.length = 0;
+        client.connectionResponse(DEVICE_ADDRESS, false);
+        await tick();
+        expect(requests().at(-1)).to.deep.equal([DEVICE_ADDRESS, CONNECT]);
+        expect(Math.max(...adapter.timeoutMs)).to.be.at.most(3000);
+        client.connectionResponse(DEVICE_ADDRESS, true, 185);
+        expect(await answer).to.deep.equal({ error: null, result: { mtu: 185 } });
+
+        // Too little time left: no connect is started
+        const closedAgain = command('gatt:disconnect', { gatewayId: 'proxy-og', address: DEVICE });
+        adapter.expireTimeouts();
+        await closedAgain;
+        const late = command('gatt:connect', {
+            gatewayId: 'proxy-og',
+            address: DEVICE,
+            addressType: 'public',
+            epoch: 1000,
+        });
+        await tick();
+        now += CONNECT_DEADLINE_MS - 1000;
+        client.connectionResponse(DEVICE_ADDRESS, false);
+        expect((await late).error.code).to.equal('TIMEOUT');
     });
 
     it('cancels a connect in flight when the proxy is initialized again', async () => {

@@ -500,6 +500,38 @@ describe('lib/bleForwarder', () => {
             expect(forwarder.findGateway('proxy-og')?.host).to.equal(HOST);
         });
 
+        it('checks the generated gateway ID for collisions as well', () => {
+            const second = new FakeClient();
+            const third = new FakeClient();
+            forwarder.attach(HOST, client.asClient());
+            forwarder.attach('proxy-b', second.asClient());
+            forwarder.attach('192.0.2.30', third.asClient());
+            // A node whose name is exactly the fallback the next one would get
+            forwarder.initialized('192.0.2.30', deviceInfo('proxy-og-proxy-b', PROXY_FLAGS));
+            forwarder.initialized(HOST, deviceInfo('proxy-og', PROXY_FLAGS));
+            forwarder.initialized('proxy-b', deviceInfo('proxy-og', PROXY_FLAGS));
+
+            const ids = forwarder.listGateways().map(g => g.gatewayId);
+            expect(new Set(ids).size).to.equal(3);
+            expect(forwarder.findGateway('proxy-og-proxy-b-2')?.host).to.equal('proxy-b');
+
+            // A long name is cut, the suffix stays and the result stays unique
+            const long = 'p'.repeat(64);
+            const fourth = new FakeClient();
+            const fifth = new FakeClient();
+            forwarder.attach('192.0.2.40', fourth.asClient());
+            forwarder.attach('192.0.2.41', fifth.asClient());
+            forwarder.initialized('192.0.2.40', deviceInfo(long, PROXY_FLAGS));
+            forwarder.initialized('192.0.2.41', deviceInfo(long, PROXY_FLAGS));
+            const longIds = forwarder
+                .listGateways()
+                .filter(g => g.host.startsWith('192.0.2.4'))
+                .map(g => g.gatewayId);
+            expect(longIds[1]).to.match(/-192\.0\.2\.41$/);
+            expect(longIds[1]).to.have.length(64);
+            expect(new Set(longIds).size).to.equal(2);
+        });
+
         it('keeps the devices apart', () => {
             const other = new FakeClient();
             forwarder.attach(HOST, client.asClient());
