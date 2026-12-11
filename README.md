@@ -209,8 +209,7 @@ This adapter can optionally integrate the ESPHome Dashboard into ioBroker's admi
 
 - Enable "Native Integration of ESPHome Dashboard" in adapter settings
 - Uses integrated Python environment (no external setup required)
-- Dashboard runs on port 6052 by default
-- Set Dashboard IP to `127.0.0.1:6052` for admin integration
+- Enter the ioBroker host’s IP address or hostname in **Dashboard IP** (e.g., `192.168.1.10`). Set the dashboard port separately under **Advanced**. The default is `6052`.
 
 **Option 1b: Built-in Dashboard in Docker (beta)**
 
@@ -277,6 +276,8 @@ Using the integrated dashboard when the iobroker is using https currently requir
     4. it should look something like this:
        ![ESPHomeDashboardUrl.png](admin/img/ESPHomeDashboardUrl.png)
     5. if you run the dashboard on an external host, you can also use the url to an external dashboard instance here
+
+Changing the dashboard address or port regenerates the HTTP URL. Use those fields to recover from an incorrect URL. If you use an HTTPS proxy, enter its full URL after setting the address and port.
 
 ## How to use this adapter
 
