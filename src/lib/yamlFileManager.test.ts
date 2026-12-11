@@ -228,6 +228,43 @@ describe('YAML File Management', () => {
                     custom: false,
                 });
             });
+
+            it('refuses a directory in a file storage that is a link to another disk', async () => {
+                const linkedData = path.join(root, 'install2', 'iobroker-data');
+                await mkdir(linkedData, { recursive: true });
+                await mkdir(path.join(root, 'other-disk'));
+                await symlink(path.join(root, 'other-disk'), path.join(linkedData, 'files'));
+
+                expect(YamlFileManager.checkConfigDirectory(path.join(root, 'other-disk'), linkedData)).to.include(
+                    'file storage',
+                );
+                expect(
+                    YamlFileManager.checkConfigDirectory(path.join(root, 'other-disk', 'esphome'), linkedData),
+                ).to.include('file storage');
+                expect(() =>
+                    YamlFileManager.resolveConfigDirectory(linkedData, 0, path.join(root, 'other-disk', 'yaml')),
+                ).to.throw('part of the file storage');
+            });
+
+            it('treats the target of a default directory that is a link to another installation as a choice', async () => {
+                const linkedData = path.join(root, 'install2', 'iobroker-data');
+                await mkdir(linkedData, { recursive: true });
+                await mkdir(path.join(root, 'esphome-install'));
+                await symlink(path.join(root, 'esphome-install'), path.join(linkedData, 'esphome.0'));
+
+                // owner kept, permissions checked, BackItUp hint: BackItUp only saves the link
+                expect(
+                    YamlFileManager.resolveConfigDirectory(linkedData, 0, path.join(root, 'esphome-install')),
+                ).to.deep.equal({ dir: path.join(root, 'esphome-install'), custom: true });
+                expect(
+                    YamlFileManager.resolveConfigDirectory(linkedData, 0, path.join(linkedData, 'esphome.0')),
+                ).to.deep.equal({ dir: path.join(linkedData, 'esphome.0'), custom: true });
+                // nothing chosen: the default directory as before
+                expect(YamlFileManager.resolveConfigDirectory(linkedData, 0, '')).to.deep.equal({
+                    dir: path.join(linkedData, 'esphome.0'),
+                    custom: false,
+                });
+            });
         });
     });
 

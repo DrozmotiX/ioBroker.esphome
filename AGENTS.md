@@ -308,8 +308,9 @@ The adapter itself calls `https://api.github.com/repos/esphome/esphome/releases`
   admin >= 8.3.11, relative paths relative to the data directory). `YamlFileManager.getDirectory()` resolves it for the
   dashboard process, the container mount and the YAML file management; `checkConfigDirectory()` refuses `/`, the data directory,
   the directories above it and `iobroker-data/files`, with the paths as given and with their symbolic links resolved (nearest
-  existing parent for a directory that does not exist yet, data directory included). Choosing the default directory itself, also
-  through a link, counts as no choice (`custom: false`). Path functions follow the `platform` argument, so the unit tests check
+  existing parent for a directory that does not exist yet, data directory and file storage included). Choosing the default directory
+  itself, also through a link, counts as no choice (`custom: false`), unless the default directory is a link itself (e.g. to an ESPHome
+  installation of its own): BackItUp only saves the link, so its target counts as chosen. Path functions follow the `platform` argument, so the unit tests check
   Windows paths on Linux and the other way round; they pass `realpath: null` for paths that do not exist on the host.
   `Dashboard.checkConfigDirectory()` checks it once in `start()` (status `failed` when unusable) and logs a chosen one, as
   BackItUp only backs up `iobroker-data/esphome.*`. For a chosen directory the container gets `IOBROKER_KEEP_CONFIG_OWNER=1`, so the

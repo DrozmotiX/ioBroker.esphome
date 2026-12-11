@@ -181,15 +181,24 @@ function checkConfigDirectory(
     ];
     const below = (child: string, parent: string): boolean =>
         child.startsWith(parent.endsWith(pathApi.sep) ? parent : `${parent}${pathApi.sep}`);
+    const dataVariants = variants(dataDir);
+    // the file storage may be a link of its own (e.g. moved to another disk)
+    const filesVariants = [
+        ...new Set([
+            ...dataVariants.map(data => pathApi.join(data, 'files')),
+            ...variants(pathApi.join(dataDir, 'files')),
+        ]),
+    ];
     for (const target of variants(dir)) {
         if (pathApi.parse(target).root === target) {
             return 'it is the root of the file system';
         }
-        for (const data of variants(dataDir)) {
+        for (const data of dataVariants) {
             if (data === target || below(data, target)) {
                 return `it contains the ioBroker data directory ${pathApi.resolve(dataDir)}`;
             }
-            const files = pathApi.join(data, 'files');
+        }
+        for (const files of filesVariants) {
             if (target === files || below(target, files)) {
                 return 'it is part of the file storage of ioBroker';
             }
@@ -202,6 +211,8 @@ function checkConfigDirectory(
  * YAML directory of one instance: the directory chosen in the settings, or `{dataDir}/esphome.{instance}`
  * while none is chosen. A relative path is relative to the data directory. Choosing the default directory itself
  * (also through a link) counts as no choice: it keeps being handed over to the ioBroker user and is backed up.
+ * Not when the default directory is a link itself, e.g. to an ESPHome installation of its own: then its target
+ * belongs to that installation and BackItUp only saves the link, so choosing it is a choice like any other.
  *
  * @param dataDir - result of getAbsoluteDefaultDataDir()
  * @param instance - adapter instance number
@@ -226,9 +237,15 @@ function resolveConfigDirectory(
     }
     const dir = pathApi.resolve(dataDir, chosen);
     const comparable = (p: string): string => (platform === 'win32' ? p.toLowerCase() : p);
+    const canonicalDefault = comparable(canonicalPath(defaultDir, pathApi, realpath));
+    // a directory in the data directory (or none yet), not a link leading out of it
+    const defaultIsOwn =
+        canonicalDefault ===
+        comparable(pathApi.join(canonicalPath(dataDir, pathApi, realpath), pathApi.basename(defaultDir)));
     if (
-        comparable(dir) === comparable(pathApi.resolve(defaultDir)) ||
-        comparable(canonicalPath(dir, pathApi, realpath)) === comparable(canonicalPath(defaultDir, pathApi, realpath))
+        defaultIsOwn &&
+        (comparable(dir) === comparable(pathApi.resolve(defaultDir)) ||
+            comparable(canonicalPath(dir, pathApi, realpath)) === canonicalDefault)
     ) {
         return { dir: defaultDir, custom: false };
     }
