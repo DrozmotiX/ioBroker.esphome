@@ -428,6 +428,19 @@ exports.runTests = function (suite) {
                 await waitForAckedState(harness, id, val => val === 'Gamma', 'to be confirmed Gamma');
             });
 
+            it('acknowledges local writes to a TextSensor', async () => {
+                const entity = await findEntity(harness, 'TextSensor', 'E2E Text Sensor');
+                const id = `${entity}.state`;
+                // Wait for a periodic report after the initial burst of state subscriptions.
+                const afterStartup = Date.now() + 500;
+                await waitFor(async () => {
+                    const state = await harness.states.getStateAsync(id);
+                    return state?.ack && state.val === 'hello ioBroker' && state.ts > afterStartup;
+                }, 'a periodic report from the TextSensor');
+                await writeCommand(harness, id, 'local text');
+                await waitForAckedState(harness, id, val => val === 'local text', 'to acknowledge the local write', 5000);
+            });
+
             it('sets a Text', async () => {
                 const entity = await findEntity(harness, 'Text', 'E2E Text');
                 const id = `${entity}.state`;

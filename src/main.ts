@@ -1834,6 +1834,19 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                     this.log.warn(`[onStateChange] Device ${deviceName} has not announced the entity for ${id}`);
                     return;
                 }
+                // Text sensors have no write command. For existing display scripts, keep them as local buffers.
+                if (details.type === 'TextSensor' && device[5] === 'state' && typeof state.val === 'string') {
+                    const pending = await this.getForeignStateAsync(id);
+                    if (
+                        pending?.ack === false &&
+                        pending.val === state.val &&
+                        pending.ts === state.ts &&
+                        pending.from === state.from
+                    ) {
+                        await this.setForeignStateAsync(id, { val: state.val, ack: true });
+                    }
+                    return;
+                }
                 // The commands get the entity key as the string taken from the state id, as before the
                 // TypeScript migration, although the library types it as number
                 const entityKey = device[4] as unknown as number;
