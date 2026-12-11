@@ -18,6 +18,7 @@ describe('adapter: connection errors are logged once per outage', () => {
     const saved: Record<string, NodeJS.Module | undefined> = {};
     let createAdapter: (options: object) => ErrorAdapter;
     let errors: string[] = [];
+    let warnings: string[] = [];
     let clients: FakeClient[] = [];
 
     /** Stands in for the library Client: no network, errors are emitted by the test */
@@ -39,7 +40,9 @@ describe('adapter: connection errors are logged once per outage', () => {
         public log = {
             debug(): void {},
             info(): void {},
-            warn(): void {},
+            warn(message: string): void {
+                warnings.push(message);
+            },
             error(message: string): void {
                 errors.push(message);
             },
@@ -118,6 +121,7 @@ describe('adapter: connection errors are logged once per outage', () => {
 
     beforeEach(() => {
         errors = [];
+        warnings = [];
         clients = [];
     });
 
@@ -136,6 +140,25 @@ describe('adapter: connection errors are logged once per outage', () => {
             await emitError(clients[0], message);
 
             expect(errors.filter(line => line.includes(ip))).to.have.length(1);
+        });
+    }
+
+    for (const [message, ip] of [
+        ['Invalid wire type', '192.0.2.13'],
+        ["Cannot read properties of undefined (reading 'deserializeBinary')", '192.0.2.14'],
+    ]) {
+        it(`explains ${message} once per outage`, async () => {
+            const adapter = createAdapter({});
+            await adapter.addOrUpdateDevice(ip, undefined, undefined);
+            await emitError(clients[0], message);
+            await emitError(clients[0], message);
+            expect(warnings).to.have.length(1);
+            expect(warnings[0]).to.include(ip).and.to.include('encryption').and.to.include('ESPHome version');
+            expect(errors.filter(line => line.includes(ip))).to.deep.equal([]);
+            clients[0].emit('connected');
+            await new Promise(resolve => setImmediate(resolve));
+            await emitError(clients[0], message);
+            expect(warnings).to.have.length(2);
         });
     }
 });
