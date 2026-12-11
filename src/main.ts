@@ -1027,9 +1027,24 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                 let unit = '';
                 let writable = true;
                 let writeValue = state[stateName];
+                let stateCommon: Partial<ioBroker.StateCommon> | undefined;
 
                 // Define if state should be writable
                 switch (stateName) {
+                    case 'effect': {
+                        if (entity.type === 'Light' && Array.isArray(entity.config.effectsList)) {
+                            const effects = (entity.config.effectsList as unknown[]).filter(
+                                (effect): effect is string => typeof effect === 'string' && effect !== '',
+                            );
+                            stateCommon = {
+                                states: Object.fromEntries(['None', ...effects].map(effect => [effect, effect])),
+                            };
+                            if (writeValue === '') {
+                                writeValue = 'None';
+                            }
+                        }
+                        break;
+                    }
                     case 'currentTemperature':
                         unit = `°C`;
                         writable = false;
@@ -1182,6 +1197,7 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                         writeValue,
                         unit,
                         writable,
+                        stateCommon,
                     );
                 }
             }
@@ -1962,7 +1978,8 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                     } else if (device[5] === `transitionLength`) {
                         entityDetails(deviceIP, device[4]).states![device[5]] = writeValue;
                     } else if (device[5] === 'effect') {
-                        entityDetails(deviceIP, device[4]).states!.effect = writeValue;
+                        entityDetails(deviceIP, device[4]).states!.effect =
+                            writeValue == null || writeValue === '' ? 'None' : writeValue;
                     } else if (device[5] === 'state') {
                         entityDetails(deviceIP, device[4]).states!.state = writeValue;
                     } else if (device[5] === 'config' && device[6] === 'rgbAutoWhite') {
