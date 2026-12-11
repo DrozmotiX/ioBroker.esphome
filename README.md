@@ -499,6 +499,48 @@ When an RGBW-capable light is detected (i.e. it exposes a `white` state), the ad
 
 **Behaviour when disabled (default):** the `white` channel is never touched automatically; users control it independently.
 
+## Bluetooth proxies
+
+ESPHome devices with the [`bluetooth_proxy`](https://esphome.io/components/bluetooth_proxy/) component receive the
+advertisements of the Bluetooth Low Energy devices around them: thermometers, plant sensors, buttons and so on.
+This adapter can pass these advertisements on to the [BLE adapter](https://github.com/SimonFischer04/ioBroker.ble2)
+(ioBroker.ble2), which decodes them (BTHome, Xiaomi, RuuviTag, ...) and creates the states. Several proxies
+distributed in the house then work like one receiver with a long range, without a Bluetooth stick at the ioBroker host.
+
+1. Add the component to the YAML of the device, it needs an ESP32:
+
+    ```yaml
+    esp32_ble_tracker:
+
+    bluetooth_proxy:
+    ```
+
+2. Install the BLE adapter (ioBroker.ble2) in a version that accepts advertisements from other adapters. If the ioBroker host has no
+   Bluetooth hardware, disable "Use the Bluetooth adapter of this host" in its settings.
+3. Turn on the expert mode of the admin. In the main settings of this adapter, select the instance of the BLE adapter
+   under **Bluetooth proxies (Beta)** → **Forward BLE advertisements to**. Nothing is forwarded while no instance is
+   selected. The feature is in beta and only shown in expert mode until it is tested with real hardware.
+
+Every proxy shows up in the BLE adapter as a gateway named after the device, e.g. `esphome.0:proxy-og`. Which BLE
+devices are recorded is decided there ("Accept new devices", monitored services), this adapter passes on everything the
+proxies receive without looking into it.
+
+Some BLE devices need a connection, e.g. to read values that are not advertised or to set the clock of a thermometer.
+The BLE adapter can connect to them through a proxy when the proxy allows connections:
+
+```yaml
+bluetooth_proxy:
+    active: true
+```
+
+An ESP32 has usually 3 connection slots. The proxy reports its free slots to the BLE adapter, which picks a proxy that
+receives the device and has a slot free. Connections are closed when the BLE adapter stops or restarts.
+Through these connections the BLE adapter can also set the clock of pvvx thermometers and install firmware updates on
+them.
+
+The firmware of the proxy has to be ESPHome 2023.6.0 or newer. A proxy can only serve one API client with Bluetooth:
+do not connect Home Assistant to the same device at the same time.
+
 ## Tasmota / ESPEasy migration
 
 Migrating from previous Sonoff Tasmota or ESPEasy setups is very easy. You just need to have ESPHome create a binary for you and then upload that in the web interface.  
@@ -521,6 +563,10 @@ If you like my work, please consider a personal donation
 -->
 ### __WORK IN PROGRESS__
 
+- (@SimonFischer04) **NEW**: Bluetooth proxies: the BLE advertisements devices with the `bluetooth_proxy` component receive can be forwarded to the BLE adapter (ioBroker.ble2), which decodes them (BTHome, Xiaomi, RuuviTag, ...). Select its instance under "Forward BLE advertisements to" in the main settings; nothing is forwarded by default. Beta: the setting is only shown in expert mode until the feature is tested with real hardware
+- (@SimonFischer04) **NEW**: Bluetooth proxies with `bluetooth_proxy: active: true` let the BLE adapter connect to BLE devices (read, write, notifications), e.g. to set the clock of a thermometer. Needs a BLE adapter that supports connections through gateways
+- (@SimonFischer04) **NEW**: Bluetooth proxies support the command `gatt:writeSequence` of the BLE adapter, which it uses for firmware updates of pvvx thermometers, and `gatt:writeDescriptor`, with which it switches notifications on
+- (@SimonFischer04) **NEW**: The instances of the BLE adapter under its current name ioBroker.ble2 (`ble2.0`, ...) can be selected as target
 - **FIXED**: Light `colorTemperature` reads and writes now use ESPHome’s native mired values (#582). Update scripts and scenes that compensate for the old scaling. For example, write `370` for 370 mireds.
 - **FIXED**: ioBroker now acknowledges local TextSensor writes for existing display scripts while the device is connected (#590). Use an ESPHome `text:` entity to send a value to the device.
 - (@DutchmanNL) **FIXED**: A wrong API password is logged once per outage instead of on every reconnect attempt (#586)
