@@ -101,8 +101,6 @@
     "tabDashboardLegacyHint": "Het ESPHome-dashboard heeft enkele minuten nodig om te starten, bij de eerste start of na een versiewijziging nog langer. Als hieronder een fout wordt getoond, wacht even en herlaad de pagina. Werk admin bij naar 8.0.12 of nieuwer om hier de voortgang van het starten te zien.",
     "lblDashboardUsername": "Gebruikersnaam van ESPHome Dashboard",
     "hlpDashboardUsername": "Laat gebruikersnaam en wachtwoord leeg om het dashboard zonder login te gebruiken (standaard)",
-    "lblDashboardGitHubToken": "GitHub-token (optioneel)",
-    "hlpDashboardGitHubToken": "Verhoogt de limiet voor GitHub API-verzoeken bij het opzoeken van ESPHome-versies.",
     "lblDashboardPassword": "Wachtwoord van ESPHome Dashboard",
     "hlpDashboardPassword": "Versleuteld opgeslagen. Geldt vanaf de volgende start van het dashboard",
     "errDashboardLogin": "Stel zowel gebruikersnaam als wachtwoord in, of laat beide leeg",

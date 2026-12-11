@@ -563,7 +563,7 @@ If you like my work, please consider a personal donation
 -->
 ### __WORK IN PROGRESS__
 
-- **CHANGED**: Node.js 22.19.0 or newer is required by the Docker plugin. If you previously supplied `GITHUB_TOKEN` for ESPHome release lookups, enter it under Advanced in the dashboard settings. The token is optional and stored encrypted (#560).
+- **CHANGED**: Node.js 22.19.0 or newer is required by the Docker plugin (#560).
 
 - (@SimonFischer04) **NEW**: Bluetooth proxies: the BLE advertisements devices with the `bluetooth_proxy` component receive can be forwarded to the BLE adapter (ioBroker.ble2), which decodes them (BTHome, Xiaomi, RuuviTag, ...). Select its instance under "Forward BLE advertisements to" in the main settings; nothing is forwarded by default. Beta: the setting is only shown in expert mode until the feature is tested with real hardware
 - (@SimonFischer04) **NEW**: Bluetooth proxies with `bluetooth_proxy: active: true` let the BLE adapter connect to BLE devices (read, write, notifications), e.g. to set the clock of a thermometer. Needs a BLE adapter that supports connections through gateways

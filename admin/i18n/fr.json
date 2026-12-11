@@ -101,8 +101,6 @@
     "tabDashboardLegacyHint": "Le tableau de bord ESPHome a besoin de quelques minutes pour démarrer, encore plus au premier démarrage ou après un changement de version. Si une erreur s'affiche ci-dessous, patientez un instant et rechargez la page. Mettez admin à jour vers la version 8.0.12 ou plus récente pour voir ici la progression du démarrage.",
     "lblDashboardUsername": "Nom d'utilisateur du tableau de bord ESPHome",
     "hlpDashboardUsername": "Laissez le nom d'utilisateur et le mot de passe vides pour utiliser le tableau de bord sans connexion (par défaut)",
-    "lblDashboardGitHubToken": "Jeton GitHub (facultatif)",
-    "hlpDashboardGitHubToken": "Augmente la limite de requêtes à l’API GitHub lors de la recherche des versions d’ESPHome.",
     "lblDashboardPassword": "Mot de passe du tableau de bord ESPHome",
     "hlpDashboardPassword": "Stocké chiffré. Appliqué au prochain démarrage du tableau de bord",
     "errDashboardLogin": "Définissez le nom d'utilisateur et le mot de passe, ou laissez les deux vides",

@@ -101,8 +101,6 @@
     "tabDashboardLegacyHint": "Das ESPHome Dashboard braucht einige Minuten zum Starten, beim ersten Start oder nach einem Versionswechsel auch länger. Wird unten ein Fehler angezeigt, kurz warten und die Seite neu laden. Mit admin 8.0.12 oder neuer wird hier der Startfortschritt angezeigt.",
     "lblDashboardUsername": "Benutzername des ESPHome-Dashboards",
     "hlpDashboardUsername": "Benutzername und Passwort leer lassen, um das Dashboard ohne Anmeldung zu nutzen (Standard)",
-    "lblDashboardGitHubToken": "GitHub-Token (optional)",
-    "hlpDashboardGitHubToken": "Erhöht das GitHub-API-Limit beim Abrufen der ESPHome-Versionen.",
     "lblDashboardPassword": "Passwort des ESPHome-Dashboards",
     "hlpDashboardPassword": "Wird verschlüsselt gespeichert. Gilt ab dem nächsten Start des Dashboards",
     "errDashboardLogin": "Benutzername und Passwort beide setzen oder beide leer lassen",

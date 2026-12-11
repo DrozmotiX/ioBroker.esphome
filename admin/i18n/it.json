@@ -101,8 +101,6 @@
     "tabDashboardLegacyHint": "La dashboard di ESPHome impiega alcuni minuti per avviarsi, al primo avvio o dopo un cambio di versione anche di più. Se qui sotto viene mostrato un errore, attendi un momento e ricarica la pagina. Aggiorna admin alla versione 8.0.12 o successiva per vedere qui l'avanzamento dell'avvio.",
     "lblDashboardUsername": "Nome utente della dashboard ESPHome",
     "hlpDashboardUsername": "Lasciare vuoti nome utente e password per usare la dashboard senza login (predefinito)",
-    "lblDashboardGitHubToken": "Token GitHub (facoltativo)",
-    "hlpDashboardGitHubToken": "Aumenta il limite di richieste all’API GitHub durante la ricerca delle versioni di ESPHome.",
     "lblDashboardPassword": "Password della dashboard ESPHome",
     "hlpDashboardPassword": "Memorizzata crittografata. Applicata al prossimo avvio della dashboard",
     "errDashboardLogin": "Impostare sia il nome utente che la password, oppure lasciarli entrambi vuoti",

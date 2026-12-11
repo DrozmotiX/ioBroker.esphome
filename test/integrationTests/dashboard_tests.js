@@ -7,9 +7,6 @@
  * 2. Initialize the dashboard via autopy
  * 3. Make the dashboard accessible on the configured port
  *
- * The test passes the runner's optional GITHUB_TOKEN through the adapter
- * settings to avoid GitHub API rate limiting on shared runners.
- *
  */
 
 const http = require('http');
@@ -115,7 +112,6 @@ function dashboardSuite(suite, title, dashboardVersion, pillowVersion) {
                         ESPHomeDashboardEnabled: true,
                         ESPHomeDashboardPort: DASHBOARD_PORT,
                         ESPHomeDashboardVersion: dashboardVersion,
-                        ESPHomeDashboardGitHubToken: process.env.GITHUB_TOKEN ?? '',
                         PillowVersion: pillowVersion,
                     },
                 });

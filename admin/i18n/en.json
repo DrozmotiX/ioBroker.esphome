@@ -101,8 +101,6 @@
     "tabDashboardLegacyHint": "The ESPHome Dashboard needs some minutes to start, on the first start or after a version change even longer. If an error is shown below, wait a moment and reload the page. Update admin to 8.0.12 or newer to see the start progress here.",
     "lblDashboardUsername": "Username of ESPHome Dashboard",
     "hlpDashboardUsername": "Leave username and password empty to use the dashboard without login (default)",
-    "lblDashboardGitHubToken": "GitHub token (optional)",
-    "hlpDashboardGitHubToken": "Increases the GitHub API rate limit when looking up ESPHome versions.",
     "lblDashboardPassword": "Password of ESPHome Dashboard",
     "hlpDashboardPassword": "Stored encrypted. Applied on the next start of the dashboard",
     "errDashboardLogin": "Set both username and password, or leave both empty",

@@ -101,8 +101,6 @@
     "tabDashboardLegacyHint": "Panel ESPHome potrzebuje kilku minut na uruchomienie, przy pierwszym uruchomieniu lub po zmianie wersji nawet dłużej. Jeśli poniżej wyświetla się błąd, poczekaj chwilę i przeładuj stronę. Zaktualizuj admin do wersji 8.0.12 lub nowszej, aby widzieć tutaj postęp uruchamiania.",
     "lblDashboardUsername": "Nazwa użytkownika panelu ESPHome",
     "hlpDashboardUsername": "Pozostaw nazwę użytkownika i hasło puste, aby korzystać z panelu bez logowania (domyślnie)",
-    "lblDashboardGitHubToken": "Token GitHub (opcjonalny)",
-    "hlpDashboardGitHubToken": "Zwiększa limit zapytań do API GitHub podczas pobierania wersji ESPHome.",
     "lblDashboardPassword": "Hasło panelu ESPHome",
     "hlpDashboardPassword": "Przechowywane w postaci zaszyfrowanej. Obowiązuje od następnego uruchomienia panelu",
     "errDashboardLogin": "Ustaw nazwę użytkownika i hasło lub pozostaw oba pola puste",

@@ -586,17 +586,6 @@
 							"validatorErrorText": "errDashboardLogin",
 							"validatorNoSaveOnError": true
 						},
-						"ESPHomeDashboardGitHubToken": {
-							"newLine": true,
-							"type": "password",
-							"xs": 12,
-							"sm": 12,
-							"md": 12,
-							"lg": 12,
-							"xl": 12,
-							"label": "lblDashboardGitHubToken",
-							"help": "hlpDashboardGitHubToken"
-						},
 						// Versions installed next to ESPHome, "Auto Detect" leaves them to pip (#479).
 						// The ESPHome Docker image brings its own Pillow and Device Builder
 						"PillowVersion": {

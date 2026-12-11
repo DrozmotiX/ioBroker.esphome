@@ -165,28 +165,15 @@ describe('Dashboard version requests', () => {
         YamlFileManager.migrateDirectory = migrateDirectory;
     });
 
-    it('authenticates release lookups only when the instance has a GitHub token', async () => {
-        const authorizations: (string | null)[] = [];
-        globalThis.fetch = (_input, options) => {
-            authorizations.push(new Headers(options?.headers).get('Authorization'));
-            return Promise.resolve(Response.json([{ name: '2026.11.0' }]));
-        };
-        for (const token of [' example-token ', ' ', undefined]) {
-            const config = { ...native, ESPHomeDashboardGitHubToken: token };
-            const dashboard = new Dashboard(createAdapter(config, null, logs));
-            await dashboard.getDashboardVersionDropDown();
-        }
-        expect(authorizations).to.deep.equal(['Bearer example-token', null, null]);
-    });
-
     it('skips all version requests at disabled startup and loads each dropdown on demand', async () => {
         const urls: string[] = [];
-        globalThis.fetch = input => {
+        globalThis.fetch = (input, options) => {
             if (typeof input !== 'string') {
                 throw new Error('Expected a version lookup URL');
             }
             urls.push(input);
             if (input.includes('github.com')) {
+                expect(new Headers(options?.headers).has('Authorization')).to.equal(false);
                 return Promise.resolve(Response.json([{ name: '2026.11.0' }]));
             }
             return Promise.resolve(Response.json({ releases: { '12.3.0': [{}] } }));

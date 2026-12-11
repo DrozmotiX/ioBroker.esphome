@@ -970,11 +970,7 @@ class Dashboard {
     private async fetchAndCacheDashboardVersions(): Promise<string[]> {
         const cacheState = '_ESPHomeDashboard.versionCache';
         try {
-            const token = this.adapter.config.ESPHomeDashboardGitHubToken?.trim();
-            const response = await fetch(
-                'https://api.github.com/repos/esphome/esphome/releases',
-                token ? { headers: { Authorization: `Bearer ${token}` } } : undefined,
-            );
+            const response = await fetch('https://api.github.com/repos/esphome/esphome/releases');
             if (!response.ok) {
                 const rateLimited =
                     response.status === 429 ||
