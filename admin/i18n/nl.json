@@ -106,5 +106,7 @@
     "errDashboardLogin": "Stel zowel gebruikersnaam als wachtwoord in, of laat beide leeg",
     "lblPythonVersion": "Python-versie",
     "hlpPythonVersion": "Python van de dashboardomgeving, een versie (3.13.2) of een bereik (3.12 = nieuwste 3.12.x). Een andere versie maakt de omgeving bij de volgende start opnieuw aan. Standaard: 3.13.2",
+    "lblESPHomeConfigDirectory": "YAML-map",
+    "hlpESPHomeConfigDirectory": "Map met de YAML-bestanden voor het dashboard en het YAML-bestandsbeheer. Leeg: iobroker-data/esphome.<instantie>. De ioBroker-gebruiker heeft lees- en schrijfrechten nodig. Niet opgenomen in de ESPHome-back-up van BackItUp, maak zelf een back-up",
     "errPythonVersion": "Ongeldige Python-versie, bijv. 3.13.2 of 3.12"
 }

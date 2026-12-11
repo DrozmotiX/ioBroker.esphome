@@ -7,6 +7,8 @@
  *   and the dashboard answers on the configured port of the host
  * - the dashboard runs as the user of the instance, with the time zone of the host
  * - the container stops together with the instance
+ * - a YAML directory chosen in the settings is mounted instead, without handing its files over, and the YAML file
+ *   management uses it as well
  * - a container left behind is removed by a start without Docker Integration
  *
  * Skipped unless ESPHOME_RUN_DOCKER_TESTS=true. Executed by the "Dashboard Integration" workflow, or locally:
@@ -18,7 +20,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { promisify } = require('node:util');
 const { expect } = require('chai');
+const os = require('node:os');
 const { isDashboardReachable } = require('./dashboard_tests');
+const { sendToAdapter } = require('./deviceManagerHelpers');
 
 const execFileAsync = promisify(execFile);
 
@@ -184,6 +188,67 @@ exports.runTests = function (suite) {
                 expect(stopped, 'container stopped with the instance').to.equal(true);
             } finally {
                 await stopAdapter(harness);
+            }
+        });
+    });
+
+    suite('ESPHome Dashboard in Docker: YAML directory chosen in the settings', getHarness => {
+        let chosenDir = '';
+        after(async () => {
+            await removeContainer();
+            if (chosenDir) {
+                fs.rmSync(chosenDir, { recursive: true, force: true });
+            }
+        });
+
+        it('mounts the chosen directory and lists its files in the YAML file management', async function () {
+            this.timeout(START_TIMEOUT_MS + 120000);
+            const harness = getHarness();
+            try {
+                await removeContainer();
+                // e.g. the directory of an ESPHome installation outside ioBroker
+                chosenDir = fs.mkdtempSync(path.join(os.tmpdir(), 'esphome-chosen-'));
+                fs.writeFileSync(path.join(chosenDir, 'existing-device.yaml'), 'esphome:\n  name: existing-device\n');
+                if (harness.isAdapterRunning()) {
+                    await harness.stopAdapter();
+                }
+                await harness.changeAdapterConfig('esphome', {
+                    native: {
+                        ESPHomeDashboardEnabled: true,
+                        ESPHomeDashboardDocker: true,
+                        ESPHomeDashboardPort: DASHBOARD_PORT,
+                        ESPHomeDashboardVersion: DASHBOARD_VERSION,
+                        ESPHomeConfigDirectory: chosenDir,
+                    },
+                });
+                await harness.startAdapterAndWait();
+
+                const reachable = await isDashboardReachable(
+                    DASHBOARD_PORT,
+                    Math.floor(START_TIMEOUT_MS / REACHABILITY_CHECK_DELAY_MS),
+                    REACHABILITY_CHECK_DELAY_MS,
+                );
+                expect(reachable, 'dashboard of the container is reachable').to.equal(true);
+
+                const container = await inspectContainer();
+                expect(container, `container ${CONTAINER} exists`).to.not.equal(null);
+                const config = container.Mounts.find(mount => mount.Destination === '/config');
+                expect(config.Type).to.equal('bind');
+                expect(config.Source).to.equal(fs.realpathSync(chosenDir));
+                // the container leaves the owners of a chosen directory alone
+                expect(container.Config.Env).to.include('IOBROKER_KEEP_CONFIG_OWNER=1');
+                const uid = process.getuid?.() ?? 0;
+                expect(await docker('exec', CONTAINER, 'stat', '-c', '%u', '/proc/1')).to.equal(String(uid));
+
+                // the YAML file management of the adapter configuration shows the files of the same directory
+                const options = await sendToAdapter(harness, 'getYamlFileOptions', {});
+                expect(options.map(option => option.value)).to.include('existing-device.yaml');
+            } finally {
+                await stopAdapter(harness);
+                // the other suites use the directory of the instance
+                await harness
+                    .changeAdapterConfig('esphome', { native: { ESPHomeConfigDirectory: '' } })
+                    .catch(() => undefined);
             }
         });
     });

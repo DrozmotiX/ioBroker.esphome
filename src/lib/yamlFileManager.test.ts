@@ -1,6 +1,18 @@
 import { expect } from 'chai';
 import { existsSync, readFileSync } from 'node:fs';
-import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises';
+import {
+    chmod,
+    lstat,
+    mkdir,
+    mkdtemp,
+    readdir,
+    readFile,
+    readlink,
+    realpath as realpathOf,
+    rm,
+    symlink,
+    writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import YamlFileManager from './yamlFileManager';
@@ -28,6 +40,231 @@ describe('YAML File Management', () => {
             expect(YamlFileManager.resolveDirectory(`/opt/iobroker/iobroker-data${path.sep}`, '0')).to.equal(
                 path.join('/opt/iobroker/iobroker-data', 'esphome.0'),
             );
+        });
+    });
+
+    describe('directory chosen in the settings', () => {
+        const dataDir = '/opt/iobroker/iobroker-data';
+
+        it('uses iobroker-data/esphome.<instance> while none is chosen', () => {
+            for (const configured of ['', '   ', undefined, null, 5]) {
+                expect(YamlFileManager.resolveConfigDirectory(dataDir, 1, configured, 'linux', null)).to.deep.equal({
+                    dir: '/opt/iobroker/iobroker-data/esphome.1',
+                    custom: false,
+                });
+            }
+        });
+
+        it('uses the chosen directory, normalized, a relative one relative to the data directory', () => {
+            expect(YamlFileManager.resolveConfigDirectory(dataDir, 0, ' /srv/esphome/ ', 'linux', null)).to.deep.equal({
+                dir: '/srv/esphome',
+                custom: true,
+            });
+            expect(
+                YamlFileManager.resolveConfigDirectory(dataDir, 0, '/srv/./a/../esphome', 'linux', null).dir,
+            ).to.equal('/srv/esphome');
+            expect(YamlFileManager.resolveConfigDirectory(dataDir, 0, 'esphome-yaml', 'linux', null).dir).to.equal(
+                '/opt/iobroker/iobroker-data/esphome-yaml',
+            );
+        });
+
+        it('treats the default directory chosen explicitly like no choice', () => {
+            for (const configured of [
+                `${dataDir}/esphome.0`,
+                `${dataDir}/esphome.0/`,
+                'esphome.0',
+                `${dataDir}/x/../esphome.0`,
+            ]) {
+                expect(
+                    YamlFileManager.resolveConfigDirectory(dataDir, 0, configured, 'linux', null),
+                    configured,
+                ).to.deep.equal({
+                    dir: '/opt/iobroker/iobroker-data/esphome.0',
+                    custom: false,
+                });
+            }
+            // the directory of another instance is a choice
+            expect(YamlFileManager.resolveConfigDirectory(dataDir, 0, 'esphome.1', 'linux', null).custom).to.equal(
+                true,
+            );
+            expect(
+                YamlFileManager.resolveConfigDirectory(
+                    'C:\\ioBroker\\iobroker-data',
+                    0,
+                    'c:\\iobroker\\IOBROKER-DATA\\esphome.0',
+                    'win32',
+                    null,
+                ),
+            ).to.deep.equal({ dir: 'C:\\ioBroker\\iobroker-data\\esphome.0', custom: false });
+        });
+
+        it('builds the default directory with the separators of the given platform', () => {
+            expect(
+                YamlFileManager.resolveConfigDirectory('C:\\ioBroker\\iobroker-data', 2, '', 'win32', null).dir,
+            ).to.equal('C:\\ioBroker\\iobroker-data\\esphome.2');
+            expect(YamlFileManager.resolveConfigDirectory(dataDir, 2, '', 'linux', null).dir).to.equal(
+                '/opt/iobroker/iobroker-data/esphome.2',
+            );
+        });
+
+        it('refuses the root, the data directory, the folders above it and the file storage', () => {
+            expect(YamlFileManager.checkConfigDirectory('/', dataDir, 'linux', null)).to.include(
+                'root of the file system',
+            );
+            expect(YamlFileManager.checkConfigDirectory(dataDir, dataDir, 'linux', null)).to.include(
+                'ioBroker data directory',
+            );
+            expect(YamlFileManager.checkConfigDirectory('/opt/iobroker', dataDir, 'linux', null)).to.include(
+                'ioBroker data directory',
+            );
+            expect(YamlFileManager.checkConfigDirectory('/opt', dataDir, 'linux', null)).to.include(
+                'ioBroker data directory',
+            );
+            expect(YamlFileManager.checkConfigDirectory(`${dataDir}/files`, dataDir, 'linux', null)).to.include(
+                'file storage',
+            );
+            expect(
+                YamlFileManager.checkConfigDirectory(`${dataDir}/files/esphome.0`, dataDir, 'linux', null),
+            ).to.include('file storage');
+            expect(() => YamlFileManager.resolveConfigDirectory(dataDir, 0, '..', 'linux', null)).to.throw(
+                'The ESPHome configuration directory /opt/iobroker cannot be used, it contains the ioBroker data directory',
+            );
+        });
+
+        it('accepts directories next to the data directory or with a similar name', () => {
+            for (const dir of [
+                '/opt/esphome',
+                '/opt/iobroker/esphome',
+                '/opt/iobroker-data',
+                `${dataDir}/files2`,
+                '/home/pi/esphome',
+            ]) {
+                expect(YamlFileManager.checkConfigDirectory(dir, dataDir, 'linux', null), dir).to.equal('');
+            }
+        });
+
+        it('compares Windows paths without case', () => {
+            const winData = 'C:\\ioBroker\\iobroker-data';
+            expect(YamlFileManager.checkConfigDirectory('C:\\', winData, 'win32', null)).to.include(
+                'root of the file system',
+            );
+            expect(YamlFileManager.checkConfigDirectory('c:\\iobroker', winData, 'win32', null)).to.include(
+                'ioBroker data directory',
+            );
+            expect(
+                YamlFileManager.checkConfigDirectory('C:\\IOBROKER\\iobroker-data\\Files\\x', winData, 'win32', null),
+            ).to.include('file storage');
+            expect(YamlFileManager.checkConfigDirectory('D:\\esphome', winData, 'win32', null)).to.equal('');
+            expect(YamlFileManager.resolveConfigDirectory(winData, 0, 'D:\\esphome\\', 'win32', null).dir).to.equal(
+                'D:\\esphome',
+            );
+        });
+
+        describe('symbolic links', function () {
+            let root: string;
+            let data: string;
+
+            before(function () {
+                // creating symbolic links needs extra privileges on Windows
+                if (process.platform === 'win32') {
+                    this.skip();
+                }
+            });
+
+            beforeEach(async () => {
+                root = await realpathOf(await mkdtemp(path.join(tmpdir(), 'esphome-links-')));
+                data = path.join(root, 'iobroker', 'iobroker-data');
+                await mkdir(path.join(data, 'files'), { recursive: true });
+                await mkdir(path.join(data, 'esphome.0'));
+                await mkdir(path.join(root, 'elsewhere'));
+                await symlink(data, path.join(root, 'link-data'));
+                await symlink(path.join(root, 'iobroker'), path.join(root, 'link-install'));
+                await symlink(path.join(data, 'esphome.0'), path.join(root, 'link-default'));
+                await symlink(path.join(root, 'elsewhere'), path.join(root, 'link-elsewhere'));
+            });
+
+            afterEach(async () => {
+                await rm(root, { recursive: true, force: true });
+            });
+
+            it('refuses a link to the data directory, to a directory above it or into the file storage', () => {
+                expect(YamlFileManager.checkConfigDirectory(path.join(root, 'link-data'), data)).to.include(
+                    'ioBroker data directory',
+                );
+                expect(YamlFileManager.checkConfigDirectory(path.join(root, 'link-install'), data)).to.include(
+                    'ioBroker data directory',
+                );
+                // also for a directory that does not exist yet below a link
+                expect(
+                    YamlFileManager.checkConfigDirectory(path.join(root, 'link-data', 'files', 'new'), data),
+                ).to.include('file storage');
+                expect(() => YamlFileManager.resolveConfigDirectory(data, 0, path.join(root, 'link-install'))).to.throw(
+                    'contains the ioBroker data directory',
+                );
+            });
+
+            it('refuses the target of a data directory that is a link itself', async () => {
+                const linkedData = path.join(root, 'install2', 'iobroker-data');
+                await mkdir(path.dirname(linkedData));
+                await symlink(path.join(root, 'elsewhere'), linkedData);
+
+                expect(YamlFileManager.checkConfigDirectory(path.join(root, 'elsewhere'), linkedData)).to.include(
+                    'ioBroker data directory',
+                );
+                expect(YamlFileManager.checkConfigDirectory(path.join(root, 'link-elsewhere'), linkedData)).to.include(
+                    'ioBroker data directory',
+                );
+            });
+
+            it('accepts a link to another directory, and treats a link to the default one like no choice', () => {
+                expect(
+                    YamlFileManager.resolveConfigDirectory(data, 0, path.join(root, 'link-elsewhere')),
+                ).to.deep.equal({
+                    dir: path.join(root, 'link-elsewhere'),
+                    custom: true,
+                });
+                expect(YamlFileManager.resolveConfigDirectory(data, 0, path.join(root, 'link-default'))).to.deep.equal({
+                    dir: path.join(data, 'esphome.0'),
+                    custom: false,
+                });
+            });
+
+            it('refuses a directory in a file storage that is a link to another disk', async () => {
+                const linkedData = path.join(root, 'install2', 'iobroker-data');
+                await mkdir(linkedData, { recursive: true });
+                await mkdir(path.join(root, 'other-disk'));
+                await symlink(path.join(root, 'other-disk'), path.join(linkedData, 'files'));
+
+                expect(YamlFileManager.checkConfigDirectory(path.join(root, 'other-disk'), linkedData)).to.include(
+                    'file storage',
+                );
+                expect(
+                    YamlFileManager.checkConfigDirectory(path.join(root, 'other-disk', 'esphome'), linkedData),
+                ).to.include('file storage');
+                expect(() =>
+                    YamlFileManager.resolveConfigDirectory(linkedData, 0, path.join(root, 'other-disk', 'yaml')),
+                ).to.throw('part of the file storage');
+            });
+
+            it('treats the target of a default directory that is a link to another installation as a choice', async () => {
+                const linkedData = path.join(root, 'install2', 'iobroker-data');
+                await mkdir(linkedData, { recursive: true });
+                await mkdir(path.join(root, 'esphome-install'));
+                await symlink(path.join(root, 'esphome-install'), path.join(linkedData, 'esphome.0'));
+
+                // owner kept, permissions checked, BackItUp hint: BackItUp only saves the link
+                expect(
+                    YamlFileManager.resolveConfigDirectory(linkedData, 0, path.join(root, 'esphome-install')),
+                ).to.deep.equal({ dir: path.join(root, 'esphome-install'), custom: true });
+                expect(
+                    YamlFileManager.resolveConfigDirectory(linkedData, 0, path.join(linkedData, 'esphome.0')),
+                ).to.deep.equal({ dir: path.join(linkedData, 'esphome.0'), custom: true });
+                // nothing chosen: the default directory as before
+                expect(YamlFileManager.resolveConfigDirectory(linkedData, 0, '')).to.deep.equal({
+                    dir: path.join(linkedData, 'esphome.0'),
+                    custom: false,
+                });
+            });
         });
     });
 

@@ -6,7 +6,7 @@
 
 import type * as AdapterCore from '@iobroker/adapter-core';
 import * as I18n from '@iobroker/adapter-core/i18n';
-import { constants, cpSync, existsSync, mkdirSync, renameSync } from 'node:fs';
+import { constants, cpSync, existsSync, mkdirSync, realpathSync, renameSync } from 'node:fs';
 import { access, mkdir, readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 
@@ -87,6 +87,15 @@ function translateLabel(key: string): string {
 }
 
 /**
+ * Path functions of a platform, to check Windows paths on other systems in the unit tests
+ *
+ * @param platform - platform the paths belong to
+ */
+function pathApiOf(platform: NodeJS.Platform): path.PlatformPath {
+    return platform === 'win32' ? path.win32 : path.posix;
+}
+
+/**
  * ESPHome config directory of one adapter instance: `{dataDir}/esphome.{instance}`.
  * getAbsoluteDefaultDataDir() ends with a slash in a default installation (`../../iobroker-data/`), but not
  * when IOBROKER_DATA_DIR is set without one. Concatenating `dataDir + "esphome." + instance`, as the native
@@ -94,9 +103,159 @@ function translateLabel(key: string): string {
  *
  * @param dataDir - Result of getAbsoluteDefaultDataDir()
  * @param instance - Adapter instance number
+ * @param platform - platform the paths belong to
  */
-function resolveESPHomeDirectory(dataDir: string, instance: number | string): string {
-    return path.join(dataDir, `esphome.${instance}`);
+function resolveESPHomeDirectory(
+    dataDir: string,
+    instance: number | string,
+    platform: NodeJS.Platform = process.platform,
+): string {
+    return pathApiOf(platform).join(dataDir, `esphome.${instance}`);
+}
+
+/** Resolves the symbolic links of an existing path, like fs.realpathSync */
+type RealPath = (p: string) => string;
+
+/**
+ * Absolute path with its symbolic links resolved. A directory that does not exist yet is created later on, so the
+ * nearest existing parent is resolved and the rest appended: a link anywhere above it counts as well.
+ *
+ * @param p - path
+ * @param pathApi - path functions of the platform
+ * @param realpath - resolves an existing path, null to only normalize (paths of another platform in the tests)
+ */
+function canonicalPath(p: string, pathApi: path.PlatformPath, realpath: RealPath | null): string {
+    const resolved = pathApi.resolve(p);
+    if (!realpath) {
+        return resolved;
+    }
+    const rest: string[] = [];
+    let current = resolved;
+    for (;;) {
+        try {
+            return pathApi.join(realpath(current), ...rest);
+        } catch {
+            // missing, or not readable for this user: the part above it decides
+            const parent = pathApi.dirname(current);
+            if (parent === current) {
+                return resolved;
+            }
+            rest.unshift(pathApi.basename(current));
+            current = parent;
+        }
+    }
+}
+
+/**
+ * realpathSync of the host for its own paths, nothing for paths of another platform (unit tests)
+ *
+ * @param platform - platform the paths belong to
+ */
+function hostRealPath(platform: NodeJS.Platform): RealPath | null {
+    return platform === process.platform ? realpathSync.native : null;
+}
+
+/**
+ * Why a directory chosen in the settings ("ESPHomeConfigDirectory") cannot hold the YAML files, or '' if it can.
+ * The dashboard and the YAML file management create and write files there, the dashboard in Docker mounts it:
+ * the root of the file system, the ioBroker data directory and the folders above it (the ioBroker installation)
+ * are refused, and so is the file storage of ioBroker (`iobroker-data/files`), which admin and web serve.
+ * Checked with the paths as given and with their symbolic links resolved, so a link cannot lead there either.
+ *
+ * @param dir - directory
+ * @param dataDir - absolute ioBroker data directory
+ * @param platform - platform the paths belong to (case-insensitive on Windows)
+ * @param realpath - resolves symbolic links, null to compare the paths as given only
+ * @returns the reason, '' if the directory can be used
+ */
+function checkConfigDirectory(
+    dir: string,
+    dataDir: string,
+    platform: NodeJS.Platform = process.platform,
+    realpath: RealPath | null = hostRealPath(platform),
+): string {
+    const pathApi = pathApiOf(platform);
+    const comparable = (p: string): string => (platform === 'win32' ? p.toLowerCase() : p);
+    const variants = (p: string): string[] => [
+        ...new Set([pathApi.resolve(p), canonicalPath(p, pathApi, realpath)].map(comparable)),
+    ];
+    const below = (child: string, parent: string): boolean =>
+        child.startsWith(parent.endsWith(pathApi.sep) ? parent : `${parent}${pathApi.sep}`);
+    const dataVariants = variants(dataDir);
+    // the file storage may be a link of its own (e.g. moved to another disk)
+    const filesVariants = [
+        ...new Set([
+            ...dataVariants.map(data => pathApi.join(data, 'files')),
+            ...variants(pathApi.join(dataDir, 'files')),
+        ]),
+    ];
+    for (const target of variants(dir)) {
+        if (pathApi.parse(target).root === target) {
+            return 'it is the root of the file system';
+        }
+        for (const data of dataVariants) {
+            if (data === target || below(data, target)) {
+                return `it contains the ioBroker data directory ${pathApi.resolve(dataDir)}`;
+            }
+        }
+        for (const files of filesVariants) {
+            if (target === files || below(target, files)) {
+                return 'it is part of the file storage of ioBroker';
+            }
+        }
+    }
+    return '';
+}
+
+/**
+ * YAML directory of one instance: the directory chosen in the settings, or `{dataDir}/esphome.{instance}`
+ * while none is chosen. A relative path is relative to the data directory. Choosing the default directory itself
+ * (also through a link) counts as no choice: it keeps being handed over to the ioBroker user and is backed up.
+ * Not when the default directory is a link itself, e.g. to an ESPHome installation of its own: then its target
+ * belongs to that installation and BackItUp only saves the link, so choosing it is a choice like any other.
+ *
+ * @param dataDir - result of getAbsoluteDefaultDataDir()
+ * @param instance - adapter instance number
+ * @param configured - "ESPHomeConfigDirectory" of the instance configuration
+ * @param platform - platform the paths belong to
+ * @param realpath - resolves symbolic links, null to compare the paths as given only
+ * @returns the directory and whether another one than the default was chosen in the settings
+ * @throws {Error} when the chosen directory cannot be used, see checkConfigDirectory()
+ */
+function resolveConfigDirectory(
+    dataDir: string,
+    instance: number | string,
+    configured: unknown,
+    platform: NodeJS.Platform = process.platform,
+    realpath: RealPath | null = hostRealPath(platform),
+): { dir: string; custom: boolean } {
+    const pathApi = pathApiOf(platform);
+    const defaultDir = resolveESPHomeDirectory(dataDir, instance, platform);
+    const chosen = typeof configured === 'string' ? configured.trim() : '';
+    if (!chosen) {
+        return { dir: defaultDir, custom: false };
+    }
+    const dir = pathApi.resolve(dataDir, chosen);
+    const comparable = (p: string): string => (platform === 'win32' ? p.toLowerCase() : p);
+    const canonicalDefault = comparable(canonicalPath(defaultDir, pathApi, realpath));
+    // a directory in the data directory (or none yet), not a link leading out of it
+    const defaultIsOwn =
+        canonicalDefault ===
+        comparable(pathApi.join(canonicalPath(dataDir, pathApi, realpath), pathApi.basename(defaultDir)));
+    if (
+        defaultIsOwn &&
+        (comparable(dir) === comparable(pathApi.resolve(defaultDir)) ||
+            comparable(canonicalPath(dir, pathApi, realpath)) === canonicalDefault)
+    ) {
+        return { dir: defaultDir, custom: false };
+    }
+    const reason = checkConfigDirectory(dir, dataDir, platform, realpath);
+    if (reason) {
+        throw new Error(
+            `The ESPHome configuration directory ${dir} cannot be used, ${reason}. Choose another one in the advanced settings of the ESPHome Dashboard, or leave it empty for ${defaultDir}`,
+        );
+    }
+    return { dir, custom: true };
 }
 
 /**
@@ -167,6 +326,45 @@ class YamlFileManager {
      */
     static resolveDirectory(dataDir: string, instance: number | string): string {
         return resolveESPHomeDirectory(dataDir, instance);
+    }
+
+    /**
+     * Why a directory chosen in the settings cannot hold the YAML files, '' if it can, see checkConfigDirectory()
+     *
+     * @param dir - directory
+     * @param dataDir - absolute ioBroker data directory
+     * @param platform - platform the paths belong to
+     * @param realpath - resolves symbolic links, null to compare the paths as given only
+     * @returns the reason, '' if the directory can be used
+     */
+    static checkConfigDirectory(
+        dir: string,
+        dataDir: string,
+        platform?: NodeJS.Platform,
+        realpath?: RealPath | null,
+    ): string {
+        return checkConfigDirectory(dir, dataDir, platform, realpath);
+    }
+
+    /**
+     * YAML directory of one instance, see resolveConfigDirectory()
+     *
+     * @param dataDir - result of getAbsoluteDefaultDataDir()
+     * @param instance - adapter instance number
+     * @param configured - "ESPHomeConfigDirectory" of the instance configuration
+     * @param platform - platform the paths belong to
+     * @param realpath - resolves symbolic links, null to compare the paths as given only
+     * @returns the directory and whether another one than the default was chosen in the settings
+     * @throws {Error} when the chosen directory cannot be used
+     */
+    static resolveConfigDirectory(
+        dataDir: string,
+        instance: number | string,
+        configured: unknown,
+        platform?: NodeJS.Platform,
+        realpath?: RealPath | null,
+    ): { dir: string; custom: boolean } {
+        return resolveConfigDirectory(dataDir, instance, configured, platform, realpath);
     }
 
     /**
@@ -249,22 +447,25 @@ class YamlFileManager {
      * @returns The absolute path to the ESPHome directory
      */
     getESPHomeDirectory(): string {
-        return YamlFileManager.getDirectory(this.adapter.instance ?? 0);
+        return YamlFileManager.getDirectory(this.adapter.instance ?? 0, this.adapter.config.ESPHomeConfigDirectory).dir;
     }
 
     /**
-     * ESPHome config directory of one adapter instance in the data directory of this ioBroker
-     * installation. Also used by the dashboard (process and container), so all of them share one directory.
+     * ESPHome config directory of one adapter instance: the one chosen in the settings, otherwise the one in the
+     * data directory of this ioBroker installation. Also used by the dashboard (process and container), so all of
+     * them share one directory.
      *
      * @param instance - Adapter instance number
-     * @returns The absolute path to the ESPHome directory
+     * @param configured - "ESPHomeConfigDirectory" of the instance configuration
+     * @returns The absolute path to the ESPHome directory and whether it was chosen in the settings
+     * @throws {Error} when the chosen directory cannot be used, see checkConfigDirectory()
      */
-    static getDirectory(instance: number | string): string {
+    static getDirectory(instance: number | string, configured?: unknown): { dir: string; custom: boolean } {
         // Loaded on demand like before: loading adapter-core throws "Cannot find js-controller" where none
         // is installed, e.g. in the unit tests of this module
         // eslint-disable-next-line @typescript-eslint/no-require-imports
         const utils = require('@iobroker/adapter-core') as typeof AdapterCore;
-        return YamlFileManager.resolveDirectory(utils.getAbsoluteDefaultDataDir(), instance);
+        return resolveConfigDirectory(utils.getAbsoluteDefaultDataDir(), instance, configured);
     }
 
     /**
