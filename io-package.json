@@ -324,6 +324,19 @@
         "def": ""
       },
       "native": {}
+    },
+    {
+      "_id": "info.dashboardDeviceImport",
+      "type": "state",
+      "common": {
+        "role": "info.status",
+        "name": "ESPHome Dashboard device import status",
+        "type": "string",
+        "read": true,
+        "write": false,
+        "def": ""
+      },
+      "native": {}
     }
   ]
 }

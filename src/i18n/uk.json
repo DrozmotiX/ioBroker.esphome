@@ -39,5 +39,15 @@
     "Size": "Розмір",
     "The device did not answer yet, the adapter keeps trying to connect in the background.": "Пристрій ще не відповів, адаптер продовжує спроби підключення у фоновому режимі.",
     "Timeout connecting to device %s, the adapter reconnects automatically when the device is available": "Тайм-аут підключення до пристрою %s, адаптер автоматично перепідключиться, коли пристрій стане доступним",
-    "Unknown device %s": "Невідомий пристрій %s"
+    "Unknown device %s": "Невідомий пристрій %s",
+    "Cannot load devices from the ESPHome Dashboard": "Не вдалося завантажити пристрої з панелі ESPHome",
+    "ESPHome Dashboard authentication failed": "Не вдалося увійти в панель ESPHome",
+    "Configured in the ESPHome Dashboard": "Налаштовано в панелі ESPHome",
+    "Discovered via mDNS": "Виявлено через mDNS",
+    "Import": "Імпортувати",
+    "This device is no longer available to import": "Цей пристрій більше недоступний для імпорту",
+    "Reading ESPHome Dashboard configuration...": "Читання конфігурації з панелі ESPHome…",
+    "Enable the native API in the ESPHome configuration before importing this device": "Увімкніть нативний API в конфігурації ESPHome перед імпортом пристрою",
+    "The ESPHome Dashboard configuration could not be read. Enter the connection details manually.": "Не вдалося прочитати конфігурацію з панелі ESPHome. Введіть параметри підключення вручну.",
+    "Enter the device address to use the credentials from the ESPHome Dashboard": "Введіть адресу пристрою, щоб скористатися обліковими даними з панелі ESPHome"
 }

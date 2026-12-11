@@ -24,6 +24,8 @@
  */
 
 const { spawn } = require('node:child_process');
+const { once } = require('node:events');
+const { createServer } = require('node:http');
 const net = require('node:net');
 const path = require('node:path');
 const { expect } = require('chai');
@@ -708,6 +710,148 @@ exports.runTests = function (suite) {
             expect(messages).to.have.lengthOf(1);
             expect(messages[0].en).to.match(/^OK - Device successfully connected/);
             await waitForAckedState(harness, ONLINE_STATE, val => val === true, 'to be true again', 60000);
+        });
+    });
+
+    suite('E2E - import a device from the ESPHome Dashboard', getHarness => {
+        it('adds an encrypted device with mDNS disabled and rejects a second import by hostname', async function () {
+            this.timeout(120000);
+            const harness = getHarness();
+            const device = new EsphomeDevice(process.env.ESPHOME_E2E_DEVICE_BINARY || '');
+            const fixturePassword = 'dashboard-test-password';
+            const authorization = `Basic ${Buffer.from(`tester:${fixturePassword}`).toString('base64')}`;
+            let address = DEVICE_HOST;
+            let unavailable = false;
+            let configRequests = 0;
+            const dashboard = createServer((request, response) => {
+                if (unavailable || request.headers.authorization !== authorization) {
+                    response.writeHead(unavailable ? 503 : 401).end();
+                    return;
+                }
+                const url = new URL(request.url, 'http://localhost');
+                if (url.pathname === '/esphome/devices') {
+                    response.writeHead(200, { 'Content-Type': 'application/json' }).end(
+                        JSON.stringify({
+                            configured: [{ name: DEVICE_NAME, address, configuration: 'device.yaml' }],
+                            importable: [],
+                        }),
+                    );
+                } else if (
+                    url.pathname === '/esphome/json-config' &&
+                    url.searchParams.get('configuration') === 'device.yaml'
+                ) {
+                    configRequests++;
+                    response
+                        .writeHead(200, { 'Content-Type': 'application/json' })
+                        .end(JSON.stringify({ api: { encryption: { key: ENCRYPTION_KEY } } }));
+                } else {
+                    response.writeHead(404).end();
+                }
+            });
+            dashboard.listen(0, DEVICE_HOST);
+
+            try {
+                await once(dashboard, 'listening');
+                await harness.changeAdapterConfig('esphome', {
+                    native: {
+                        autodiscovery: false,
+                        ESPHomeDashboardEnabled: false,
+                        ESPHomeDashboardUrl: `http://${DEVICE_HOST}:${dashboard.address().port}/esphome/`,
+                        ESPHomeDashboardUsername: 'tester',
+                        ESPHomeDashboardPassword: fixturePassword,
+                        reconnectInterval: 2,
+                        pingInterval: 2,
+                        pingAttempts: 1,
+                    },
+                });
+                await device.start();
+                await harness.enableSendTo();
+                await harness.startAdapterAndWait();
+                await waitFor(
+                    () => harness.objects.getObjectAsync(`${NAMESPACE}.info.deviceCleanup`),
+                    'adapter startup to finish',
+                );
+
+                await sendToAdapter(harness, 'dm:instanceInfo', {});
+                const list = async () => (await sendToAdapter(harness, 'dm:loadDevices', {})).add;
+                const importDevice = async () => {
+                    let response = await sendToAdapter(harness, 'dm:deviceAction', {
+                        deviceId: 'dashboard:device.yaml',
+                        actionId: 'adopt',
+                    });
+                    const messages = [];
+                    while (response.type !== 'result') {
+                        expect(JSON.stringify(response)).not.to.include(ENCRYPTION_KEY);
+                        expect(response.type).to.be.oneOf(['progress', 'message']);
+                        if (response.type === 'message') {
+                            messages.push(response.message.en);
+                        }
+                        response = await sendToAdapter(
+                            harness,
+                            'dm:actionProgress',
+                            { origin: response.origin },
+                            60000,
+                        );
+                    }
+                    return { messages, result: response.result };
+                };
+                const [card] = await list();
+                expect(card).to.deep.include({
+                    id: 'dashboard:device.yaml',
+                    name: DEVICE_NAME,
+                    identifier: DEVICE_HOST,
+                });
+                expect(card.group.key).to.equal('dashboard');
+                expect(await harness.objects.getObjectAsync(DEVICE_PREFIX)).to.be.null;
+                expect(configRequests).to.equal(0);
+
+                const imported = await importDevice();
+                expect(imported.result).to.deep.equal({ refresh: 'devices' });
+                expect(imported.messages[0]).to.match(/^OK - Device successfully connected/);
+                expect(configRequests).to.equal(1);
+                await waitForAckedState(harness, ONLINE_STATE, val => val === true, 'imported device online');
+                const stored = await harness.objects.getObjectAsync(DEVICE_PREFIX);
+                expect(stored.native).to.include({ ip: DEVICE_HOST, encryptionKeyUsed: true });
+                expect(stored.native.encryptionKey).to.be.a('string').and.not.equal(ENCRYPTION_KEY);
+                expect((await list()).map(entry => entry.id)).to.deep.equal([DEVICE_HOST]);
+
+                // The device API can identify an address alias even without mDNS or a MAC from the dashboard.
+                address = 'localhost';
+                expect((await list()).map(entry => entry.id)).to.deep.equal([DEVICE_HOST, 'dashboard:device.yaml']);
+                const duplicate = await importDevice();
+                expect(duplicate).to.deep.equal({
+                    messages: ['This device is no longer available to import'],
+                    result: { refresh: 'none' },
+                });
+                expect((await harness.objects.getObjectAsync(DEVICE_PREFIX)).native).to.deep.equal(stored.native);
+
+                unavailable = true;
+                expect((await list()).map(entry => entry.id)).to.deep.equal([DEVICE_HOST]);
+                expect((await harness.states.getStateAsync(`${NAMESPACE}.info.dashboardDeviceImport`)).val).to.equal(
+                    'unavailable',
+                );
+                await device.stop();
+                await waitForAckedState(harness, ONLINE_STATE, val => val === false, 'device disconnected');
+                await device.start();
+                await waitForAckedState(
+                    harness,
+                    ONLINE_STATE,
+                    val => val === true,
+                    'device reconnected while dashboard is offline',
+                );
+            } catch (error) {
+                device.dumpLog();
+                throw error;
+            } finally {
+                try {
+                    if (harness.isAdapterRunning()) {
+                        await harness.stopAdapter();
+                    }
+                } finally {
+                    await device.stop();
+                    await new Promise(resolve => dashboard.close(resolve));
+                }
+            }
         });
     });
 };

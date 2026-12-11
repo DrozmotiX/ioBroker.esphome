@@ -107,6 +107,36 @@ describe('Dashboard API – request()', () => {
             expect(err).to.have.property('status', 500);
         }
     });
+
+    it('recognizes the classic dashboard login redirect without following it', async () => {
+        globalThis.fetch = (_, options) => {
+            expect(options?.redirect).to.equal('manual');
+            return Promise.resolve(new Response(null, { status: 302, headers: { Location: './login' } }));
+        };
+        try {
+            await dashboardApi.getDevices('http://localhost:6052', { timeoutMs: 1000 });
+            expect.fail('Expected a login error');
+        } catch (error) {
+            expect(error).to.have.property('status', 401);
+        }
+    });
+
+    it('sets a deadline on device list requests', async () => {
+        let signal: AbortSignal | undefined;
+        globalThis.fetch = (_, options) => {
+            signal = options?.signal ?? undefined;
+            return new Promise((_, reject) => {
+                signal?.addEventListener('abort', () => reject(new Error('Deadline exceeded')), { once: true });
+            });
+        };
+        try {
+            await dashboardApi.getDevices('http://localhost:6052', { timeoutMs: 50 });
+            expect.fail('Expected a timeout');
+        } catch (error) {
+            expect(error).to.have.property('message', 'Deadline exceeded');
+            expect(signal?.aborted).to.equal(true);
+        }
+    });
 });
 
 describe('Dashboard API – getDevices()', () => {

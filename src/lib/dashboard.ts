@@ -309,8 +309,12 @@ class Dashboard {
      * Constructor for Dashboard
      *
      * @param adapter - The ioBroker adapter instance
+     * @param refreshDeviceList - Refresh an open device manager when the integrated dashboard becomes reachable or stops
      */
-    constructor(adapter: DashboardAdapter) {
+    constructor(
+        adapter: DashboardAdapter,
+        private readonly refreshDeviceList?: () => Promise<void>,
+    ) {
         this.adapter = adapter;
         this.log = {
             debug: message => adapter.log.debug(message),
@@ -1298,6 +1302,7 @@ class Dashboard {
                     await this.setStatus('starting');
                 }
                 await this.adapter.updateConnectionState();
+                await this.refreshDeviceList?.();
             },
             this.ready ? readyCheckIntervalMs : startingCheckIntervalMs,
         );
@@ -1363,6 +1368,7 @@ class Dashboard {
         }
         void this.setStatus('failed');
         void this.adapter.updateConnectionState();
+        void this.refreshDeviceList?.();
     }
 
     /**
