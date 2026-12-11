@@ -106,5 +106,7 @@
     "errDashboardLogin": "Ustaw nazwę użytkownika i hasło lub pozostaw oba pola puste",
     "lblPythonVersion": "Wersja Pythona",
     "hlpPythonVersion": "Python środowiska panelu, wersja (3.13.2) lub zakres (3.12 = najnowsza 3.12.x). Inna wersja tworzy środowisko ponownie przy następnym uruchomieniu. Domyślnie: 3.13.2",
+    "lblESPHomeConfigDirectory": "Katalog YAML",
+    "hlpESPHomeConfigDirectory": "Katalog plików YAML dla panelu i zarządzania plikami YAML. Puste: iobroker-data/esphome.<instancja>. Użytkownik ioBroker potrzebuje uprawnień do odczytu i zapisu. Nie jest objęty kopią zapasową ESPHome w BackItUp, zabezpiecz go samodzielnie",
     "errPythonVersion": "Nieprawidłowa wersja Pythona, np. 3.13.2 lub 3.12"
 }

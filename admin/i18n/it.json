@@ -106,5 +106,7 @@
     "errDashboardLogin": "Impostare sia il nome utente che la password, oppure lasciarli entrambi vuoti",
     "lblPythonVersion": "Versione di Python",
     "hlpPythonVersion": "Python dell'ambiente della dashboard, una versione (3.13.2) o un intervallo (3.12 = la 3.12.x più recente). Un'altra versione ricrea l'ambiente al prossimo avvio. Predefinito: 3.13.2",
+    "lblESPHomeConfigDirectory": "Directory YAML",
+    "hlpESPHomeConfigDirectory": "Directory dei file YAML per la dashboard e la gestione dei file YAML. Vuoto: iobroker-data/esphome.<istanza>. L'utente di ioBroker necessita dei permessi di lettura e scrittura. Non incluso nel backup ESPHome di BackItUp, eseguine il backup in autonomia",
     "errPythonVersion": "Versione di Python non valida, ad es. 3.13.2 o 3.12"
 }

@@ -3,7 +3,8 @@
 #
 # The container is started by the adapter (iobWaitForReady), and only when the ESPHome Dashboard is
 # enabled as well. Before that, the adapter sets the image tag to the selected ESPHome version, mounts
-# the YAML directory of the instance (iobroker-data/esphome.<instance>) to /config and adds the environment
+# the YAML directory of the instance (iobroker-data/esphome.<instance>, or the one chosen in the advanced
+# settings) to /config and adds the environment
 # (login, user of the instance, time zone), see startDockerContainer() in src/lib/dashboard.ts.
 services:
     esphome:
@@ -42,10 +43,20 @@ services:
                     if [ "$(stat -c %u:%g /cache)" != "$owner" ]; then
                         find /cache -mindepth 1 -exec chown -h "$owner" {} + && chown "$owner" /cache
                     fi
-                    find /config \( ! -user "$IOBROKER_UID" -o ! -group "$IOBROKER_GID" \) -exec chown -h "$owner" {} +
+                    # Only in the directory of the instance: a directory chosen in the settings may belong to another
+                    # installation, the adapter checks that this user can write it instead
+                    if [ "$IOBROKER_KEEP_CONFIG_OWNER" != 1 ]; then
+                        find /config \( ! -user "$IOBROKER_UID" -o ! -group "$IOBROKER_GID" \) -exec chown -h "$owner" {} +
+                    fi
                     # /root cannot be used by this user
                     export HOME=/tmp
-                    exec setpriv --reuid="$IOBROKER_UID" --regid="$IOBROKER_GID" --clear-groups /entrypoint.sh "$@"
+                    # The supplementary groups of the instance (IOBROKER_GROUPS), so a directory shared with a group
+                    # can be used like by the adapter itself
+                    groups=--clear-groups
+                    if [ -n "$IOBROKER_GROUPS" ]; then
+                        groups="--groups=$IOBROKER_GROUPS"
+                    fi
+                    exec setpriv --reuid="$IOBROKER_UID" --regid="$IOBROKER_GID" "$groups" /entrypoint.sh "$@"
                 fi
                 exec /entrypoint.sh "$@"
             # $0 of the script, the arguments of /entrypoint.sh follow

@@ -147,16 +147,22 @@ export function dashboardCredentials(
  *   and that is UTC in the container. Its time zone detection (tzlocal) reads TZ; mounting /etc/localtime
  *   changes nothing, as the name of the zone comes from the symbolic link of the image.
  *
+ * - IOBROKER_GROUPS: the supplementary groups of that user, comma-separated, so the container may use what this
+ *   process may use through a group (e.g. the directory of another ESPHome installation shared with a group). The
+ *   permission check of a chosen YAML directory (ensureConfigDirectory()) then holds for the container as well.
+ *
  * @param host - user and time zone of this process
  * @param host.uid - user id, undefined on Windows
  * @param host.gid - group id, undefined on Windows
+ * @param host.groups - supplementary group ids, undefined on Windows
  * @param host.timeZone - IANA name of the time zone
  * @returns environment variables for the dashboard container
  */
 export function containerHostEnvironment(
-    host: { uid?: number; gid?: number; timeZone?: string } = {
+    host: { uid?: number; gid?: number; groups?: number[]; timeZone?: string } = {
         uid: process.getuid?.(),
         gid: process.getgid?.(),
+        groups: process.getgroups?.(),
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     },
 ): Record<string, string> {
@@ -164,6 +170,10 @@ export function containerHostEnvironment(
     if (host.uid && host.gid !== undefined) {
         environment.IOBROKER_UID = String(host.uid);
         environment.IOBROKER_GID = String(host.gid);
+        const groups = [...new Set(host.groups ?? [])].filter(gid => Number.isInteger(gid) && gid >= 0);
+        if (groups.length) {
+            environment.IOBROKER_GROUPS = groups.join(',');
+        }
     }
     // "Etc/Unknown": the time zone of the host could not be determined
     if (host.timeZone && host.timeZone !== 'Etc/Unknown' && /^[\w+\-/]+$/.test(host.timeZone)) {
@@ -198,24 +208,33 @@ export function pythonVersion(config: Pick<ioBroker.AdapterConfig, 'PythonVersio
  *
  * @param dir - configuration directory of the dashboard
  * @param log - logger of the dashboard, the lines also land in the start log
+ * @param custom - chosen in the settings: the ioBroker user also needs read and write access to it already
  * @returns true when the directory exists afterwards
  */
 export async function ensureConfigDirectory(
     dir: string,
     log: Pick<ioBroker.Logger, 'debug' | 'error'>,
+    custom = false,
 ): Promise<boolean> {
     try {
         await fs.promises.mkdir(dir, { recursive: true });
+        if (custom) {
+            // Not handed over to the ioBroker user like the default directory (see docker-compose.yaml): the
+            // directory chosen in the settings may belong to another installation
+            await fs.promises.access(dir, fs.constants.R_OK | fs.constants.W_OK | fs.constants.X_OK);
+        }
         log.debug(`ESPHome Dashboard configuration directory ${dir} is ready`);
         return true;
     } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
-        const hint =
-            code === 'EACCES' || code === 'EPERM'
-                ? ', the ioBroker user has no write permission there. Please run "iobroker fix"'
-                : '';
+        const permission = code === 'EACCES' || code === 'EPERM';
+        const hint = !permission
+            ? ''
+            : custom
+              ? ', the ioBroker user has no read and write permission there. Grant it to that user, or choose another directory in the advanced settings of the ESPHome Dashboard'
+              : ', the ioBroker user has no write permission there. Please run "iobroker fix"';
         log.error(
-            `ESPHome Dashboard cannot create its configuration directory ${dir} (${code ?? String(error)})${hint}`,
+            `ESPHome Dashboard cannot ${custom ? 'use' : 'create'} its configuration directory ${dir} (${code ?? String(error)})${hint}`,
         );
         return false;
     }
@@ -478,11 +497,18 @@ class Dashboard {
 
             // The dashboard tab of admin shows a hint and the start log until the dashboard answers
             this.startLog.length = 0;
+            // Also used by the YAML file management, so checked with the dashboard disabled as well
+            const configDirectory = this.checkConfigDirectory();
             if (!this.adapter.config.ESPHomeDashboardEnabled) {
                 this.writeStartLog();
                 await this.setStatus('disabled');
                 await this.removeLeftoverContainer();
                 this.log.info('Native Integration of ESPHome Dashboard disabled');
+                return;
+            }
+            if (!configDirectory) {
+                await this.removeLeftoverContainer();
+                await this.setStatus('failed');
                 return;
             }
             await this.setStatus('starting');
@@ -549,6 +575,15 @@ class Dashboard {
                 const useDeviceBuilder = usesDeviceBuilder(useDashBoardVersion);
 
                 try {
+                    // Directory of the configuration files, before the Python environment takes minutes to install.
+                    // The default directory: the dashboard is started anyway, its own output then names the files
+                    // it cannot write. A chosen one is not started, like in Docker, the error names the directory.
+                    const { dir: configDir, custom } = this.getConfigDirectory();
+                    if (!(await ensureConfigDirectory(configDir, this.log, custom)) && custom) {
+                        await this.setStatus('failed');
+                        return;
+                    }
+
                     // This environment is adapter-managed; suppress pip's manual upgrade notices.
                     // Autopy's setup commands and later Python processes inherit this setting.
                     process.env.PIP_DISABLE_PIP_VERSION_CHECK = '1';
@@ -595,12 +630,6 @@ class Dashboard {
                         await this.setStatus('failed');
                         return;
                     }
-
-                    // Define directory to store configuration files
-                    const configDir = this.getConfigDirectory();
-
-                    // The dashboard is started anyway, its own output then names the files it cannot write
-                    await ensureConfigDirectory(configDir, this.log);
 
                     const port = String(this.adapter.config.ESPHomeDashboardPort);
                     // From ESPHome 2026.7.0 on `esphome dashboard` only exits with an error, ESPHome Device
@@ -697,10 +726,32 @@ class Dashboard {
      * Get the directory of the YAML configuration files of this instance, the same directory the YAML
      * file management of the adapter configuration uses
      *
-     * @returns absolute path of the directory
+     * @returns absolute path of the directory and whether it was chosen in the settings
+     * @throws {Error} when the directory chosen in the settings cannot be used, see checkConfigDirectory()
      */
-    getConfigDirectory(): string {
-        return YamlFileManager.getDirectory(this.adapter.instance ?? 0);
+    getConfigDirectory(): { dir: string; custom: boolean } {
+        return YamlFileManager.getDirectory(this.adapter.instance ?? 0, this.adapter.config.ESPHomeConfigDirectory);
+    }
+
+    /**
+     * Check the directory chosen in the settings ("ESPHomeConfigDirectory") once at the start, and log where the
+     * YAML files are when it is not the default one: BackItUp only backs up `iobroker-data/esphome.<instance>`.
+     *
+     * @returns the directory, undefined (error logged) when the chosen one cannot be used
+     */
+    checkConfigDirectory(): { dir: string; custom: boolean } | undefined {
+        try {
+            const configDirectory = this.getConfigDirectory();
+            if (configDirectory.custom) {
+                this.log.info(
+                    `ESPHome configuration directory: ${configDirectory.dir} (chosen in the settings). It is not part of the ESPHome backup of BackItUp, which only saves iobroker-data/esphome.${this.adapter.instance ?? 0}: include it in a backup of your own`,
+                );
+            }
+            return configDirectory;
+        } catch (error) {
+            this.log.error(error instanceof Error ? error.message : String(error));
+            return undefined;
+        }
     }
 
     /**
@@ -742,8 +793,16 @@ class Dashboard {
             }
 
             // The container writes into the same directory as the native dashboard and the YAML file management
-            const configDir = this.getConfigDirectory();
-            fs.mkdirSync(configDir, { recursive: true });
+            const { dir: configDir, custom } = this.getConfigDirectory();
+            if (custom) {
+                // Must be usable by the ioBroker user already: the container does not hand it over, see below
+                if (!(await ensureConfigDirectory(configDir, this.log, true))) {
+                    await this.setStatus('failed');
+                    return;
+                }
+            } else {
+                fs.mkdirSync(configDir, { recursive: true });
+            }
 
             container.image = `${dockerImage}:${version || 'stable'}`;
             // A version tag never changes, "stable" does: pull it again on every start, otherwise the image
@@ -754,6 +813,9 @@ class Dashboard {
                 ...container.environment,
                 ...dashboardCredentials(this.adapter.config),
                 ...containerHostEnvironment(),
+                // The container hands files of other users in /config over to the user of the instance, only in
+                // its own directory: a chosen one may belong to another installation (docker-compose.yaml)
+                ...(custom ? { IOBROKER_KEEP_CONFIG_OWNER: '1' } : {}),
             };
             this.logLogin();
             for (const mount of container.mounts ?? []) {

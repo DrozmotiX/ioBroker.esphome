@@ -106,5 +106,7 @@
     "errDashboardLogin": "Defina o nome de utilizador e a palavra-passe, ou deixe ambos vazios",
     "lblPythonVersion": "Versão do Python",
     "hlpPythonVersion": "Python do ambiente do painel, uma versão (3.13.2) ou um intervalo (3.12 = a 3.12.x mais recente). Outra versão recria o ambiente na próxima inicialização. Padrão: 3.13.2",
+    "lblESPHomeConfigDirectory": "Diretório YAML",
+    "hlpESPHomeConfigDirectory": "Diretório dos ficheiros YAML para o painel e a gestão de ficheiros YAML. Vazio: iobroker-data/esphome.<instância>. O utilizador do ioBroker precisa de acesso de leitura e escrita. Não incluído na cópia de segurança ESPHome do BackItUp, faça a cópia por conta própria",
     "errPythonVersion": "Versão do Python inválida, p. ex. 3.13.2 ou 3.12"
 }
