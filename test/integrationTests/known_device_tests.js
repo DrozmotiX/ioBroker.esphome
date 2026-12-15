@@ -33,7 +33,7 @@ exports.runTests = function (suite) {
             // Device object as written by earlier versions: native.name is missing
             await harness.objects.setObjectAsync(`${NAMESPACE}.${DEVICE_NAME}`, {
                 type: 'device',
-                common: { name: 'kitchen-light' },
+                common: { name: 'kitchen-light', desc: 'Kitchen light' },
                 native: {
                     ip: DEVICE_IP,
                     mac: 'AA:BB:CC:DD:EE:FF',
@@ -166,7 +166,7 @@ exports.runTests = function (suite) {
             expect(info.actions[0].title).to.deep.include({ en: 'Add device', de: 'Gerät hinzufügen' });
         });
 
-        it('lists the known device with its name instead of "undefined"', async function () {
+        it('lists the known device by its stored friendly name before it connects', async function () {
             this.timeout(60000);
 
             // The known devices are loaded after the start, ask until the device is listed
@@ -181,7 +181,7 @@ exports.runTests = function (suite) {
             }
 
             expect(device, 'known device in the device manager').to.be.ok;
-            expect(device.name).to.equal('kitchen-light');
+            expect(device.name).to.equal('Kitchen light');
             expect(device.group.key).to.equal('known');
             expect(device.status.connection.stateId).to.equal(`${NAMESPACE}.${DEVICE_NAME}.info._online`);
             expect(device.actions.map(action => action.id)).to.deep.equal(['edit', 'delete']);
