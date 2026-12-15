@@ -33,6 +33,7 @@ const { NAMESPACE, addDeviceWithDeviceManager, encryptLikeAdapter, sendToAdapter
 const DEVICE_HOST = '127.0.0.1';
 const DEVICE_PORT = 6053;
 const DEVICE_NAME = 'iobroker-e2e';
+const DEVICE_FRIENDLY_NAME = 'ioBroker E2E';
 const DEVICE_ID = '02E2E0000001'; // MAC 02:E2:E0:00:00:01 without colons
 const ENCRYPTION_KEY = '4lNKgD7rXHge2t304JyBOw4qVOF4rY8dphuqyHuDnu4=';
 
@@ -311,6 +312,10 @@ exports.runTests = function (suite) {
                 expect(deviceObj.native.ip).to.equal(DEVICE_HOST);
                 expect(deviceObj.native.name).to.equal(DEVICE_NAME);
                 expect(deviceObj.native.encryptionKeyUsed).to.equal(true);
+
+                const devices = await sendToAdapter(harness, 'dm:loadDevices', {});
+                expect(devices.add.find(entry => entry.id === DEVICE_HOST)?.name).to.equal(DEVICE_FRIENDLY_NAME);
+
                 // The key is stored encrypted, never in plain text
                 expect(deviceObj.native.encryptionKey).to.be.a('string').and.not.equal(ENCRYPTION_KEY);
                 const online = await harness.objects.getObjectAsync(ONLINE_STATE);
@@ -671,6 +676,12 @@ exports.runTests = function (suite) {
             this.timeout(90000);
 
             await waitForAckedState(harness, ONLINE_STATE, val => val === true, 'to be true', 60000);
+            await waitForAckedState(
+                harness,
+                `${DEVICE_PREFIX}.info.friendlyName`,
+                val => val === DEVICE_FRIENDLY_NAME,
+                'friendly name reported by the device',
+            );
             for (const id of PLACEHOLDER_STATES) {
                 expect(await harness.objects.getObjectAsync(id), id).to.be.null;
             }
@@ -678,7 +689,7 @@ exports.runTests = function (suite) {
             const response = await sendToAdapter(harness, 'dm:loadDevices', {});
             const entry = response.add.find(item => item.id === DEVICE_HOST);
             expect(entry, 'device in the device manager').to.be.ok;
-            expect(entry.name).to.equal(DEVICE_NAME);
+            expect(entry.name).to.equal(DEVICE_FRIENDLY_NAME);
             expect(entry.group.key).to.equal('known');
             expect(entry.status.connection.stateId).to.equal(ONLINE_STATE);
             expect(entry.actions.map(action => action.id)).to.include.members(['edit', 'delete']);
