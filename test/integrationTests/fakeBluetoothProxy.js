@@ -125,8 +125,6 @@ class FakeBluetoothProxy {
         this.values = new Map();
         /** Every GATT request in order, e.g. "connect 180725...", "read 32", "disconnect 180725..." */
         this.gattLog = [];
-        /** Descriptor writes as { address, handle, hex } */
-        this.descriptorWrites = [];
         /** Error code the next connect fails with, 0 = it works */
         this.nextConnectError = 0;
     }
@@ -307,6 +305,16 @@ class FakeBluetoothProxy {
             response.setHandle(handle);
             response.setData(Buffer.from(this.values.get(handle) ?? '', 'hex'));
             this.send(socket, response);
+        } else if (is('BluetoothGATTReadDescriptorRequest')) {
+            const request = pb.BluetoothGATTReadDescriptorRequest.deserializeBinary(payload);
+            const { address, handle } = request.toObject();
+            this.gattLog.push(`readDescriptor ${handle}`);
+            // ESPHome answers like for a characteristic, with the handle of the descriptor
+            const response = new pb.BluetoothGATTReadResponse();
+            response.setAddress(address);
+            response.setHandle(handle);
+            response.setData(Buffer.from(this.values.get(handle) ?? '', 'hex'));
+            this.send(socket, response);
         } else if (is('BluetoothGATTWriteRequest')) {
             const request = pb.BluetoothGATTWriteRequest.deserializeBinary(payload);
             const { address, handle, response: withResponse } = request.toObject();
@@ -331,7 +339,7 @@ class FakeBluetoothProxy {
             const { address, handle } = request.toObject();
             const hex = Buffer.from(request.getData_asU8()).toString('hex');
             this.gattLog.push(`writeDescriptor ${handle} ${hex}`);
-            this.descriptorWrites.push({ address, handle, hex });
+            this.values.set(handle, hex);
             // ESPHome confirms descriptor writes like characteristic writes
             const response = new pb.BluetoothGATTWriteResponse();
             response.setAddress(address);

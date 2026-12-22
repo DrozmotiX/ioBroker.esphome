@@ -1,20 +1,22 @@
 /**
  * BLE Forwarding Integration Test
  *
- * Devices with the bluetooth_proxy component receive the advertisements of BLE devices around them. With
- * "Forward BLE advertisements to" set, the adapter asks them for these advertisements and delivers them to
- * the ioBroker.ble adapter over its gateway interface (src/lib/bleForwarder.ts):
+ * Devices with the bluetooth_proxy component receive the advertisements of BLE devices around them. With an instance
+ * of ioBroker.ble-gateway selected, the adapter asks them for these advertisements, registers them there as remote
+ * radios and delivers the advertisements (src/lib/bleForwarder.ts):
  *
- *   sendTo('ble.0', 'gateway:advertisements', { gatewayId, items: [{ address, addressType, rssi, data }] })
+ *   sendTo('ble-gateway.0', 'radio:register', { id, name, device, app, key }) -> { accepted, token, heartbeat }
+ *   sendTo('ble-gateway.0', 'radio:advertisements', { token, items: [{ address, addressType, rssi, data }] })
  *
  * The suite runs the adapter against a fake Bluetooth proxy (fakeBluetoothProxy.js, real API protocol on
- * 127.0.0.1:6053) and takes the place of ioBroker.ble by reading the messages sent to "ble.0". It checks the
- * whole way: subscription at the device, batching, the payload arriving unchanged, a reconnect and the stop.
+ * 127.0.0.1:6053) and takes the place of ioBroker.ble-gateway (fakeBleGateway.js). It checks the whole way:
+ * subscription at the device, registration, batching, the payload arriving unchanged, a reconnect and the stop.
  * No Python and no hardware are needed, so it runs in the regular CI matrix.
  */
 
 const { expect } = require('chai');
 const { NAMESPACE } = require('./deviceManagerHelpers');
+const { FakeBleGateway, GATEWAY_INSTANCE, delay, prepareInstance, waitFor } = require('./fakeBleGateway');
 const { FakeBluetoothProxy } = require('./fakeBluetoothProxy');
 
 const PROXY_NAME = 'proxy-og';
@@ -23,113 +25,11 @@ const PROXY_ID = '02B1E0000001';
 const PROXY_HOST = '127.0.0.1';
 const ONLINE_STATE = `${NAMESPACE}.${PROXY_ID}.info._online`;
 
-const BLE_INSTANCE = 'ble.0';
+const PROXY = { id: PROXY_ID, name: PROXY_NAME, mac: PROXY_MAC, host: PROXY_HOST };
 
 /** Real payloads: a BTHome v2 thermometer (battery 100 %, 25.00 °C, 50.55 %) and a RuuviTag (data format 3) */
 const BTHOME_HEX = '0201060e16d2fc4000a5016402c40903bf13';
 const RUUVI_HEX = '02010611ff990403581b08baa8ffc3004303f90bb3';
-
-/**
- * @param {number} ms - Milliseconds to wait
- * @returns {Promise<void>}
- */
-function delay(ms) {
-    return new Promise(resolve => setTimeout(resolve, ms));
-}
-
-/**
- * Polls until the check returns a truthy value
- *
- * @param {() => any} check - Returns the result once the condition is met, a falsy value otherwise
- * @param {string} description - Used in the timeout error
- * @param {number} [timeoutMs] - How long to wait before giving up
- * @returns {Promise<any>} The first truthy result of check
- */
-async function waitFor(check, description, timeoutMs = 20000) {
-    const deadline = Date.now() + timeoutMs;
-    do {
-        const result = await check();
-        if (result) {
-            return result;
-        }
-        await delay(100);
-    } while (Date.now() < deadline);
-    throw new Error(`Timed out after ${timeoutMs}ms waiting for ${description}`);
-}
-
-/**
- * Takes the place of ioBroker.ble: collects the messages the adapter sends to its instance
- */
-class BleInbox {
-    /**
-     * @param {object} harness - Integration test harness
-     */
-    constructor(harness) {
-        /** "gateway:advertisements" messages in the order they arrived: { command, message, from, callback } */
-        this.messages = [];
-        this.harness = harness;
-        this.onStateChange = (id, message) => {
-            // Bluetooth proxies that can connect are also announced with "gateway:announce" (ble_gatt_tests.js)
-            if (
-                id === `messagebox.system.adapter.${BLE_INSTANCE}` &&
-                message &&
-                message.command === 'gateway:advertisements'
-            ) {
-                this.messages.push(message);
-            }
-        };
-        harness.on('stateChange', this.onStateChange);
-        harness.dbConnection.subscribeMessage(`system.adapter.${BLE_INSTANCE}`);
-    }
-
-    /** Stops collecting */
-    close() {
-        this.harness.removeListener('stateChange', this.onStateChange);
-    }
-
-    /** Forgets the messages received so far */
-    clear() {
-        this.messages.length = 0;
-    }
-
-    /** Batches with advertisements, without the empty ones that only tell a gateway is there */
-    get batches() {
-        return this.messages.map(entry => entry.message).filter(message => message.items.length > 0);
-    }
-}
-
-/**
- * Prepares an adapter instance that knows the fake proxy, like after the device was added in the device manager
- *
- * @param {object} harness - Integration test harness
- * @param {Record<string, unknown>} native - Instance settings in addition to the defaults of the tests
- */
-async function prepareInstance(harness, native) {
-    await harness.objects.setObjectAsync(`${NAMESPACE}.${PROXY_ID}`, {
-        type: 'device',
-        common: { name: PROXY_NAME },
-        native: {
-            ip: PROXY_HOST,
-            name: PROXY_NAME,
-            mac: PROXY_MAC,
-            deviceName: PROXY_ID,
-            deviceFriendlyName: PROXY_NAME,
-            encryptionKeyUsed: false,
-        },
-    });
-    await harness.changeAdapterConfig('esphome', {
-        native: {
-            autodiscovery: false,
-            ESPHomeDashboardEnabled: false,
-            // Pinned versions, so the one-time version migration does not restart the adapter
-            ESPHomeDashboardVersion: '2026.6.5',
-            PillowVersion: 'Auto Detect',
-            // Reconnect quickly after the test cut the connection
-            reconnectInterval: 1,
-            ...native,
-        },
-    });
-}
 
 /**
  * @param {object} harness - Integration test harness
@@ -143,10 +43,11 @@ async function waitForProxyOnline(harness) {
 }
 
 exports.runTests = function (suite) {
-    suite('BLE forwarding - advertisements of a Bluetooth proxy are delivered to ioBroker.ble', getHarness => {
+    suite('BLE forwarding - advertisements of a Bluetooth proxy are delivered to ioBroker.ble-gateway', getHarness => {
         let harness;
         let proxy;
-        let inbox;
+        let gateway;
+        let key;
 
         before(async function () {
             this.timeout(60000);
@@ -154,14 +55,14 @@ exports.runTests = function (suite) {
             proxy = new FakeBluetoothProxy({ name: PROXY_NAME, mac: PROXY_MAC });
             await proxy.start();
 
-            await prepareInstance(harness, { bleForwardInstance: BLE_INSTANCE });
-            inbox = new BleInbox(harness);
+            await prepareInstance(harness, PROXY, { bleForwardInstance: GATEWAY_INSTANCE });
+            gateway = new FakeBleGateway(harness);
             await harness.startAdapterAndWait();
         });
 
         after(async () => {
-            if (inbox) {
-                inbox.close();
+            if (gateway) {
+                gateway.close();
             }
             if (harness && harness.isAdapterRunning()) {
                 await harness.stopAdapter();
@@ -181,22 +82,43 @@ exports.runTests = function (suite) {
             expect(proxy.subscriptions).to.deep.equal([1]);
         });
 
-        it('announces the proxy as gateway, named after the device', async function () {
+        it('registers the proxy as remote radio, with the MAC address as ID', async function () {
             this.timeout(60000);
 
-            const announcement = await waitFor(() => inbox.messages[0], 'the first message to ioBroker.ble');
+            const register = await waitFor(
+                () => gateway.messages.find(m => m.command === 'radio:register' && m.message.gatt),
+                'the registration with the number of connections',
+            );
+            expect(gateway.messages[0].command).to.equal('radio:register');
+            expect(register.from).to.equal(`system.adapter.${NAMESPACE}`);
+            expect(register.callback, 'the token is awaited').to.be.ok;
+            const { key, app, device: _device, ...hello } = register.message;
+            expect(hello).to.deep.equal({
+                id: PROXY_ID,
+                name: PROXY_NAME,
+                gatt: true,
+                maxConnections: 3,
+                writeAndSubscribe: true,
+            });
+            expect(app).to.match(/^ESPHome /);
+            expect(key).to.match(/^[A-Za-z0-9_-]{16,128}$/);
+            expect([...gateway.radios.values()].map(radio => radio.id)).to.deep.equal([PROXY_ID]);
+        });
 
-            expect(announcement.command).to.equal('gateway:advertisements');
-            expect(announcement.from).to.equal(`system.adapter.${NAMESPACE}`);
-            // No BLE device was received yet: the empty batch only tells ioBroker.ble the gateway is there
-            expect(announcement.message).to.deep.equal({ gatewayId: PROXY_NAME, items: [] });
-            // Nothing is awaited from ioBroker.ble, it may not even be running
-            expect(announcement.callback, 'callback of the message').to.not.be.ok;
+        it('keeps the key of the proxy encrypted in the device object', async function () {
+            this.timeout(60000);
+            const { native, common } = await harness.objects.getObjectAsync(`${NAMESPACE}.${PROXY_ID}`);
+            ({ key } = gateway.received('radio:register')[0]);
+            expect(native.bleRadioKey).to.be.a('string').and.not.equal('');
+            expect(native.bleRadioKey).not.to.include(key);
+            // The rest of the device object stays
+            expect(native.ip).to.equal(PROXY_HOST);
+            expect(common.name).to.equal(PROXY_NAME);
         });
 
         it('delivers the advertisements of several BLE devices in one message, payload unchanged', async function () {
             this.timeout(60000);
-            inbox.clear();
+            gateway.clear();
 
             // The proxy sends what it receives in small batches, BLE devices repeat themselves
             proxy.sendAdvertisements([
@@ -205,41 +127,38 @@ exports.runTests = function (suite) {
             ]);
             proxy.sendAdvertisements([{ address: 0xa4c138123456, rssi: -67, addressType: 0, hex: BTHOME_HEX }]);
 
-            await waitFor(() => inbox.batches.length > 0, 'the advertisements to be delivered');
+            await waitFor(() => gateway.batches.length > 0, 'the advertisements to be delivered');
             // Everything received within the batch interval arrives together
             await delay(600);
-            expect(inbox.batches).to.have.length(1);
+            expect(gateway.batches).to.have.length(1);
 
-            expect(inbox.batches[0]).to.deep.equal({
-                gatewayId: PROXY_NAME,
-                items: [
-                    {
-                        // The repeated advertisement is delivered once, with the signal strength measured last
-                        address: 'a4:c1:38:12:34:56',
-                        addressType: 'public',
-                        rssi: -67,
-                        data: Buffer.from(BTHOME_HEX, 'hex').toString('base64'),
-                    },
-                    {
-                        address: 'c0:cd:26:60:01:a0',
-                        addressType: 'random',
-                        rssi: -91,
-                        data: Buffer.from(RUUVI_HEX, 'hex').toString('base64'),
-                    },
-                ],
-            });
+            expect(gateway.batches[0]).to.deep.equal([
+                {
+                    // The repeated advertisement is delivered once, with the signal strength measured last
+                    address: 'a4:c1:38:12:34:56',
+                    addressType: 'public',
+                    rssi: -67,
+                    data: Buffer.from(BTHOME_HEX, 'hex').toString('base64'),
+                },
+                {
+                    address: 'c0:cd:26:60:01:a0',
+                    addressType: 'random',
+                    rssi: -91,
+                    data: Buffer.from(RUUVI_HEX, 'hex').toString('base64'),
+                },
+            ]);
         });
 
         it('delivers a new measurement of a BLE device with the next message', async function () {
             this.timeout(60000);
-            inbox.clear();
+            gateway.clear();
 
             // Packet 0xa6: 25.50 °C, 49.00 %
             const next = '0201060e16d2fc4000a6016402f609032413';
             proxy.sendAdvertisements([{ address: 0xa4c138123456, rssi: -66, hex: next }]);
 
-            await waitFor(() => inbox.batches.length > 0, 'the advertisement to be delivered');
-            expect(inbox.batches[0].items).to.deep.equal([
+            await waitFor(() => gateway.batches.length > 0, 'the advertisement to be delivered');
+            expect(gateway.batches[0]).to.deep.equal([
                 {
                     address: 'a4:c1:38:12:34:56',
                     addressType: 'public',
@@ -251,36 +170,54 @@ exports.runTests = function (suite) {
 
         it('subscribes again after the connection to the proxy was lost', async function () {
             this.timeout(60000);
-            inbox.clear();
+            gateway.clear();
 
             proxy.dropConnections();
             await waitFor(() => proxy.subscriptions.length === 2, 'the adapter to reconnect and subscribe again');
             expect(proxy.subscriptions).to.deep.equal([1, 1]);
 
-            // The gateway is announced again, advertisements are delivered again
-            await waitFor(
-                () => inbox.messages.some(entry => entry.message.items.length === 0),
-                'the gateway to be announced again',
-            );
+            // The proxy is registered again with the same key, advertisements are delivered again
+            await waitFor(() => gateway.radios.size > 0, 'the proxy to be registered again');
+            expect(gateway.received('radio:unregister')).to.have.length(1);
+            const registrations = gateway.received('radio:register');
+            expect(registrations[0].key).to.equal(key);
+            // The answer has to arrive first
+            await delay(500);
             proxy.sendAdvertisements([{ address: 0xa4c138123456, rssi: -64, hex: BTHOME_HEX }]);
-            await waitFor(() => inbox.batches.length > 0, 'the advertisement to be delivered');
-            expect(inbox.batches[0].items[0]).to.include({ address: 'a4:c1:38:12:34:56', rssi: -64 });
+            await waitFor(() => gateway.batches.length > 0, 'the advertisement to be delivered');
+            expect(gateway.batches[0][0]).to.include({ address: 'a4:c1:38:12:34:56', rssi: -64 });
         });
 
-        it('tells the proxy to stop sending advertisements when the adapter stops', async function () {
+        it('registers the proxy again when ioBroker.ble-gateway does not know it any more', async function () {
+            this.timeout(60000);
+            gateway.forgetRadios();
+            gateway.clear();
+
+            proxy.sendAdvertisements([{ address: 0xa4c138123456, rssi: -64, hex: BTHOME_HEX }]);
+            await waitFor(() => gateway.radios.size > 0, 'the proxy to be registered again');
+            expect(gateway.received('radio:register')[0].key).to.equal(key);
+            await delay(500);
+            gateway.clear();
+            proxy.sendAdvertisements([{ address: 0xa4c138123456, rssi: -63, hex: BTHOME_HEX }]);
+            await waitFor(() => gateway.batches.length > 0, 'the advertisement to be delivered');
+            expect(gateway.radios.has(gateway.received('radio:advertisements')[0].token)).to.equal(true);
+        });
+
+        it('takes the radio away and tells the proxy to stop sending advertisements when the adapter stops', async function () {
             this.timeout(60000);
             expect(proxy.unsubscriptions).to.equal(0);
 
             await harness.stopAdapter();
 
             await waitFor(() => proxy.unsubscriptions === 1, 'the adapter to unsubscribe');
+            await waitFor(() => gateway.radios.size === 0, 'the radio to be unregistered');
         });
     });
 
     suite('BLE forwarding - not enabled', getHarness => {
         let harness;
         let proxy;
-        let inbox;
+        let gateway;
 
         before(async function () {
             this.timeout(60000);
@@ -288,15 +225,15 @@ exports.runTests = function (suite) {
             proxy = new FakeBluetoothProxy({ name: PROXY_NAME, mac: PROXY_MAC });
             await proxy.start();
 
-            // The default: no instance of ioBroker.ble is selected
-            await prepareInstance(harness, { bleForwardInstance: '' });
-            inbox = new BleInbox(harness);
+            // The default: no instance of ioBroker.ble-gateway is selected
+            await prepareInstance(harness, PROXY, { bleForwardInstance: '' });
+            gateway = new FakeBleGateway(harness);
             await harness.startAdapterAndWait();
         });
 
         after(async () => {
-            if (inbox) {
-                inbox.close();
+            if (gateway) {
+                gateway.close();
             }
             if (harness && harness.isAdapterRunning()) {
                 await harness.stopAdapter();
@@ -320,14 +257,14 @@ exports.runTests = function (suite) {
             await delay(2000);
 
             expect(proxy.subscriptions).to.deep.equal([]);
-            expect(inbox.messages).to.deep.equal([]);
+            expect(gateway.messages).to.deep.equal([]);
         });
     });
 
     suite('BLE forwarding - device without bluetooth_proxy', getHarness => {
         let harness;
         let device;
-        let inbox;
+        let gateway;
 
         before(async function () {
             this.timeout(60000);
@@ -335,14 +272,14 @@ exports.runTests = function (suite) {
             device = new FakeBluetoothProxy({ name: PROXY_NAME, mac: PROXY_MAC, featureFlags: 0 });
             await device.start();
 
-            await prepareInstance(harness, { bleForwardInstance: BLE_INSTANCE });
-            inbox = new BleInbox(harness);
+            await prepareInstance(harness, PROXY, { bleForwardInstance: GATEWAY_INSTANCE });
+            gateway = new FakeBleGateway(harness);
             await harness.startAdapterAndWait();
         });
 
         after(async () => {
-            if (inbox) {
-                inbox.close();
+            if (gateway) {
+                gateway.close();
             }
             if (harness && harness.isAdapterRunning()) {
                 await harness.stopAdapter();
@@ -352,7 +289,7 @@ exports.runTests = function (suite) {
             }
         });
 
-        it('is not asked for advertisements and not announced as gateway', async function () {
+        it('is not asked for advertisements and not registered as remote radio', async function () {
             this.timeout(60000);
 
             await waitForProxyOnline(harness);
@@ -363,7 +300,7 @@ exports.runTests = function (suite) {
             await delay(2000);
 
             expect(device.subscriptions).to.deep.equal([]);
-            expect(inbox.messages).to.deep.equal([]);
+            expect(gateway.messages).to.deep.equal([]);
         });
     });
 };

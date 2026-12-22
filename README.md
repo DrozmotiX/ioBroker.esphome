@@ -511,9 +511,10 @@ When an RGBW-capable light is detected (i.e. it exposes a `white` state), the ad
 
 ESPHome devices with the [`bluetooth_proxy`](https://esphome.io/components/bluetooth_proxy/) component receive the
 advertisements of the Bluetooth Low Energy devices around them: thermometers, plant sensors, buttons and so on.
-This adapter can pass these advertisements on to the [BLE adapter](https://github.com/SimonFischer04/ioBroker.ble2)
-(ioBroker.ble2), which decodes them (BTHome, Xiaomi, RuuviTag, ...) and creates the states. Several proxies
-distributed in the house then work like one receiver with a long range, without a Bluetooth stick at the ioBroker host.
+This adapter registers every such device as a remote radio of
+[ioBroker.ble-gateway](https://github.com/ioBroker/ioBroker.ble-gateway), which distributes the Bluetooth data to the
+adapters that want it, e.g. ioBroker.ble. Several proxies distributed in the house then work like one receiver with a
+long range, without a Bluetooth stick at the ioBroker host.
 
 1. Add the component to the YAML of the device, it needs an ESP32:
 
@@ -523,28 +524,33 @@ distributed in the house then work like one receiver with a long range, without 
     bluetooth_proxy:
     ```
 
-2. Install the BLE adapter (ioBroker.ble2) in a version that accepts advertisements from other adapters. If the ioBroker host has no
-   Bluetooth hardware, disable "Use the Bluetooth adapter of this host" in its settings.
-3. Turn on the expert mode of the admin. In the main settings of this adapter, select the instance of the BLE adapter
-   under **Bluetooth proxies (Beta)** → **Forward BLE advertisements to**. Nothing is forwarded while no instance is
-   selected. The feature is in beta and only shown in expert mode until it is tested with real hardware.
+2. Install ioBroker.ble-gateway in a version that accepts other adapters as remote radios (command `radio:register`).
+   If the ioBroker host has no Bluetooth hardware, select "None - only remote radios (apps)" as Bluetooth adapter in its
+   settings.
+3. Turn on the expert mode of the admin. In the main settings of this adapter, select the instance of
+   ioBroker.ble-gateway under **Bluetooth proxies (Beta)** → **Use Bluetooth proxies through**. The proxies are not used
+   while no instance is selected. The feature is in beta and only shown in expert mode until it is tested with real
+   hardware.
+4. Select the same instance in the adapters that evaluate the Bluetooth data, e.g. ioBroker.ble.
 
-Every proxy shows up in the BLE adapter as a gateway named after the device, e.g. `esphome.0:proxy-og`. Which BLE
-devices are recorded is decided there ("Accept new devices", monitored services), this adapter passes on everything the
-proxies receive without looking into it.
+Every proxy shows up in ioBroker.ble-gateway under `radios.<ID>`, the ID is its MAC address without colons, like the ID
+of the device in this adapter. This adapter passes on everything the proxies receive without looking into it.
 
-Some BLE devices need a connection, e.g. to read values that are not advertised or to set the clock of a thermometer.
-The BLE adapter can connect to them through a proxy when the proxy allows connections:
+Some BLE devices need a connection, e.g. to read values that are not advertised. Other adapters can connect to them
+through a proxy when the proxy allows connections:
 
 ```yaml
 bluetooth_proxy:
     active: true
 ```
 
-An ESP32 has usually 3 connection slots. The proxy reports its free slots to the BLE adapter, which picks a proxy that
-receives the device and has a slot free. Connections are closed when the BLE adapter stops or restarts.
-Through these connections the BLE adapter can also set the clock of pvvx thermometers and install firmware updates on
-them.
+Connections also have to be allowed in ioBroker.ble-gateway: set `ble-gateway.0.radios.<ID>.allowGatt` to `true`. This
+permission belongs to a key this adapter creates once for every proxy and keeps in the device object. When the device is
+deleted here and added again, it gets a new key, and the connections have to be allowed again.
+
+An ESP32 has usually 3 connection slots, the proxy reports how many it has. ioBroker.ble-gateway picks the proxy for a
+connection. Connections are closed when ioBroker.ble-gateway or this adapter stops. A proxy can only connect to a BLE
+device whose advertisements it or another proxy has received in the last minutes.
 
 The firmware of the proxy has to be ESPHome 2023.6.0 or newer. A proxy can only serve one API client with Bluetooth:
 do not connect Home Assistant to the same device at the same time.
@@ -575,10 +581,8 @@ If you like my work, please consider a personal donation
 - (@SimonFischer04) **NEW**: The directory of the YAML files can be chosen in the advanced settings of the ESPHome Dashboard ("YAML directory"), e.g. the one of an existing ESPHome installation, by browsing the disk of the ioBroker host. The dashboard (with and without Docker) and the YAML file management use it, empty keeps `iobroker-data/esphome.<instance>`. The root of the file system, the ioBroker data directory, the directories above it and `iobroker-data/files` are refused, also through symbolic links. The container of the Docker Integration does not change the owners of files in a chosen directory, the ioBroker user needs read and write access to it, and the dashboard is not started otherwise. BackItUp does not back up a chosen directory (#548)
 - (@SimonFischer04) **ENHANCED**: Docker Integration: the dashboard in the container also gets the supplementary groups of the ioBroker user, so files and directories it may use through a group work in the container as well
 - (@SimonFischer04) **BREAKING**: Requires admin 8.3.11 or newer, the first version with the folder selection of the settings
-- (@SimonFischer04) **NEW**: Bluetooth proxies: the BLE advertisements devices with the `bluetooth_proxy` component receive can be forwarded to the BLE adapter (ioBroker.ble2), which decodes them (BTHome, Xiaomi, RuuviTag, ...). Select its instance under "Forward BLE advertisements to" in the main settings; nothing is forwarded by default. Beta: the setting is only shown in expert mode until the feature is tested with real hardware
-- (@SimonFischer04) **NEW**: Bluetooth proxies with `bluetooth_proxy: active: true` let the BLE adapter connect to BLE devices (read, write, notifications), e.g. to set the clock of a thermometer. Needs a BLE adapter that supports connections through gateways
-- (@SimonFischer04) **NEW**: Bluetooth proxies support the command `gatt:writeSequence` of the BLE adapter, which it uses for firmware updates of pvvx thermometers, and `gatt:writeDescriptor`, with which it switches notifications on
-- (@SimonFischer04) **NEW**: The instances of the BLE adapter under its current name ioBroker.ble2 (`ble2.0`, ...) can be selected as target
+- (@SimonFischer04) **NEW**: Bluetooth proxies: devices with the `bluetooth_proxy` component can be used as remote radios of ioBroker.ble-gateway, which passes the BLE advertisements they receive on to adapters such as ioBroker.ble. Select its instance under "Use Bluetooth proxies through" in the main settings; the proxies are not used by default. Needs a version of ioBroker.ble-gateway that accepts other adapters as remote radios. Beta: the setting is only shown in expert mode until the feature is tested with real hardware
+- (@SimonFischer04) **NEW**: Through Bluetooth proxies with `bluetooth_proxy: active: true` other adapters can connect to BLE devices (read, write, notifications, descriptors) with the GATT commands of ioBroker.ble-gateway. Has to be allowed there for every proxy (`radios.<ID>.allowGatt`)
 - **FIXED**: Light `colorTemperature` reads and writes now use ESPHome’s native mired values (#582). Update scripts and scenes that compensate for the old scaling. For example, write `370` for 370 mireds.
 - **FIXED**: ioBroker now acknowledges local TextSensor writes for existing display scripts while the device is connected (#590). Use an ESPHome `text:` entity to send a value to the device.
 - (@DutchmanNL) **FIXED**: A wrong API password is logged once per outage instead of on every reconnect attempt (#586)

@@ -51,6 +51,8 @@ declare module '@2colors/esphome-native-api/lib/utils/messages' {
         BluetoothGATTWriteRequest: PbMessageClass;
         /** Switches notifications of a characteristic on or off */
         BluetoothGATTNotifyRequest: PbMessageClass;
+        /** Reads a descriptor, answered with a BluetoothGATTReadResponse */
+        BluetoothGATTReadDescriptorRequest: PbMessageClass;
         /** Writes a descriptor */
         BluetoothGATTWriteDescriptorRequest: PbMessageClass;
         /** Asks the proxy to report its free connection slots */
