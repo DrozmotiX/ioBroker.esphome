@@ -23,13 +23,14 @@ const { expect } = require('chai');
 const os = require('node:os');
 const { isDashboardReachable } = require('./dashboard_tests');
 const { sendToAdapter } = require('./deviceManagerHelpers');
+const { VERIFIED_VERSION, getRunningVersion } = require('./verifiedVersion');
 
 const execFileAsync = promisify(execFile);
 
 // Not the default port 6052 of the image, so the healthcheck has to follow the configuration
 const DASHBOARD_PORT = 6062;
-// A fixed version keeps the test reproducible, the image tag is the ESPHome version
-const DASHBOARD_VERSION = '2026.10.1';
+// The image tag is the ESPHome version
+const DASHBOARD_VERSION = VERIFIED_VERSION;
 const IMAGE = `ghcr.io/esphome/esphome:${DASHBOARD_VERSION}`;
 // Name the docker plugin gives the service "esphome" of docker-compose.yaml for instance 0
 const CONTAINER = 'iob_esphome_0_esphome';
@@ -136,6 +137,8 @@ exports.runTests = function (suite) {
                 expect(container, `container ${CONTAINER} exists`).to.not.equal(null);
                 expect(container.State.Status).to.equal('running');
                 expect(container.Config.Image).to.equal(IMAGE);
+                // The tag alone does not tell which version the image contains
+                expect(await getRunningVersion(DASHBOARD_PORT), 'running ESPHome version').to.equal(DASHBOARD_VERSION);
                 expect(container.HostConfig.NetworkMode).to.equal('host');
                 expect(container.HostConfig.RestartPolicy.Name).to.equal('no');
                 expect(container.Config.Labels.iobroker).to.equal('esphome.0');
@@ -276,7 +279,7 @@ exports.runTests = function (suite) {
                 });
                 await harness.startAdapterAndWait();
 
-                // After the release lists are fetched, so allow some time
+                // Not awaited by the start of the adapter, so allow some time
                 const removed = await waitFor(async () => (await inspectContainer()) === null, 120000);
                 expect(removed, `container ${CONTAINER} removed`).to.equal(true);
                 const forgotten = await waitFor(async () => {

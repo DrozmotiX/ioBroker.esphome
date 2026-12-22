@@ -29,7 +29,7 @@
     "hlpBleForwardInstance": "Instance of the BLE adapter (ioBroker.ble2) that receives the Bluetooth advertisements of devices with bluetooth_proxy. It decodes them (BTHome, Xiaomi, ...) and creates the states.",
     "hlpDeviceBuilderVersion": "Version of ESPHome Device Builder, which serves the dashboard from ESPHome 2026.7.0 on. \"Auto Detect\" installs the newest version supporting the selected ESPHome version",
     "hlpDiscoveryListeningAddress": "Only discover devices on this interface",
-    "hlpESPHomeDashboardVersion": "Choose which version of ESPHome Dashboard must be used",
+    "hlpESPHomeDashboardVersion": "ESPHome version of the dashboard. \"Latest verified\" is the newest version tested with this adapter, \"Always last available\" the newest one, tested or not. Any other version can be typed in",
     "hlpGetStationId": "Send the selected action to the adapter for the currently entered device.",
     "hlpInputApiPassword": "API password (legacy, only ESPHome before 2026.1, please use encryption key!)",
     "hlpInputDeviceIP": "Select existing device or Enter IP of new device",
@@ -108,5 +108,8 @@
     "hlpPythonVersion": "Python of the dashboard environment, a version (3.13.2) or range (3.12 = newest 3.12.x). Another version creates the environment again on the next start. Default: 3.13.2",
     "lblESPHomeConfigDirectory": "YAML directory",
     "hlpESPHomeConfigDirectory": "Directory of the YAML files for the dashboard and the YAML file management. Empty: iobroker-data/esphome.<instance>. The ioBroker user needs read and write access. Not included in the ESPHome backup of BackItUp, back it up yourself",
-    "errPythonVersion": "Invalid Python version, e.g. 3.13.2 or 3.12"
+    "errPythonVersion": "Invalid Python version, e.g. 3.13.2 or 3.12",
+    "lblRefreshVersions": "Update version list",
+    "hlpRefreshVersions": "Asks for new versions now. The adapter does so by itself at most once a day",
+    "errRefreshVersions": "The version list could not be updated, the last known one is still used. Please try again later"
 }

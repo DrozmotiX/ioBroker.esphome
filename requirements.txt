@@ -1,0 +1,6 @@
+# Latest verified ESPHome version
+#
+# The only source of "Latest verified" in the version selection of the adapter. Dependabot raises it with a pull
+# request, the native, Docker and end-to-end tests run against exactly this version. Merged to main, it is published
+# with the version catalog. See docs/en/05.hintergrund/03.versionskatalog.md
+esphome==2026.11.2

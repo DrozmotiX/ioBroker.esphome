@@ -15,6 +15,8 @@ import Dashboard, {
     pythonVersion,
 } from './dashboard';
 import stateAttr from './stateAttr';
+import type { VersionCatalog } from './versionCatalog';
+import VersionManager from './versionManager';
 import YamlFileManager from './yamlFileManager';
 import { native } from '../../io-package.json';
 
@@ -137,6 +139,7 @@ function createAdapter(config: Record<string, unknown>, plugin: DockerPlugin | n
         },
         clearTimeout: noop,
         extendObjectAsync: () => Promise.resolve(),
+        getObjectAsync: () => Promise.resolve(null),
         updateConnectionState: () => {
             logs.connectionUpdates++;
             return Promise.resolve();
@@ -169,17 +172,68 @@ describe('Dashboard version requests', () => {
         YamlFileManager.getDirectory = getDirectory;
     });
 
-    it('skips all version requests at disabled startup and loads each dropdown on demand', async () => {
+    const catalog: VersionCatalog = {
+        schemaVersion: 1,
+        updatedAt: '2026-12-14T06:00:00Z',
+        esphome: {
+            latest: '2026.12.1',
+            latestVerified: '2026.11.2',
+            versions: ['2026.12.1', '2026.12.0', '2026.11.2'],
+        },
+        pillow: { versions: ['12.2.0', '12.1.1'] },
+        deviceBuilder: { versions: ['1.30.2'] },
+        docker: { latest: '2026.12.0', versions: ['2026.12.0', '2026.11.2'] },
+    };
+
+    /** Store a version catalog as if it was loaded just now */
+    function cacheCatalog(): void {
+        logs.states['_ESPHomeDashboard.versionCatalog'] = JSON.stringify({
+            etag: '"cached"',
+            checkedAt: Date.now(),
+            catalog,
+        });
+    }
+
+    /**
+     * Start the dashboard in Docker mode (the version is all that counts here) or natively up to the point where
+     * the Python environment would be prepared
+     *
+     * @param config - instance configuration
+     * @returns version the container would be started with
+     */
+    async function startWith(config: Record<string, unknown>): Promise<string | undefined> {
+        const dashboard = new Dashboard(
+            createAdapter(
+                { ...native, ESPHomeDashboardEnabled: true, ESPHomeDashboardDocker: true, ...config },
+                null,
+                logs,
+            ),
+        );
+        let started: string | undefined;
+        dashboard.startDockerContainer = version => {
+            started = version;
+            return Promise.resolve();
+        };
+        dashboard.removeLeftoverContainer = () => Promise.resolve();
+        await dashboard.start();
+        return started;
+    }
+
+    /** Fail on every request, returns the requested URLs */
+    function forbidRequests(): string[] {
         const urls: string[] = [];
         globalThis.fetch = input => {
-            if (typeof input !== 'string') {
-                throw new Error('Expected a version lookup URL');
-            }
-            urls.push(input);
-            if (input.includes('github.com')) {
-                return Promise.resolve(Response.json([{ name: '2026.11.0' }]));
-            }
-            return Promise.resolve(Response.json({ releases: { '12.3.0': [{}] } }));
+            urls.push(new Request(input).url);
+            return Promise.reject(new TypeError('fetch failed'));
+        };
+        return urls;
+    }
+
+    it('requests nothing at disabled startup and one catalog for all dropdowns', async () => {
+        const urls: string[] = [];
+        globalThis.fetch = input => {
+            urls.push(new Request(input).url);
+            return Promise.resolve(Response.json(catalog, { headers: { ETag: '"new"' } }));
         };
         const dashboard = new Dashboard(createAdapter({ ...native, ESPHomeDashboardEnabled: false }, null, logs));
         let cleanupCalls = 0;
@@ -193,93 +247,135 @@ describe('Dashboard version requests', () => {
         expect(cleanupCalls).to.equal(1);
         expect(urls).to.deep.equal([]);
 
-        const [versions, duplicate] = await Promise.all([
+        const [versions, pillow, deviceBuilder] = await Promise.all([
             dashboard.getDashboardVersionDropDown(),
-            dashboard.getDashboardVersionDropDown(),
+            dashboard.getPillowVersionDropDown(),
+            dashboard.getDeviceBuilderVersionDropDown(),
         ]);
-        expect(versions).to.deep.equal(duplicate);
-        expect(versions).to.deep.include({ label: '2026.11.0', value: '2026.11.0' });
-        expect(urls).to.deep.equal(['https://api.github.com/repos/esphome/esphome/releases']);
+        expect(versions).to.deep.equal([
+            { label: 'Latest verified (recommended): 2026.11.2', value: 'Latest verified' },
+            { label: 'Always last available: 2026.12.1', value: 'Always last available' },
+            { label: '2026.12.1', value: '2026.12.1' },
+            { label: '2026.12.0', value: '2026.12.0' },
+            { label: '2026.11.2', value: '2026.11.2' },
+        ]);
+        expect(pillow).to.deep.equal([
+            'Auto Detect',
+            { label: '12.2.0', value: '12.2.0' },
+            { label: '12.1.1', value: '12.1.1' },
+        ]);
+        expect(deviceBuilder).to.deep.equal(['Auto Detect', { label: '1.30.2', value: '1.30.2' }]);
+        expect(urls).to.deep.equal(['https://drozmotix.github.io/ioBroker.esphome/versions.json']);
+        expect(logs.states['_ESPHomeDashboard.newestVersion']).to.equal('2026.12.1');
+        expect(logs.states['_ESPHomeDashboard.newestPillowVersion']).to.equal('12.2.0');
+    });
 
-        for (const list of [
-            await dashboard.getPillowVersionDropDown(),
-            await dashboard.getDeviceBuilderVersionDropDown(),
-        ]) {
-            expect(list).to.deep.include({ label: '12.3.0', value: '12.3.0' });
-        }
-        expect(urls.slice(1)).to.deep.equal([
-            'https://pypi.org/pypi/pillow/json',
-            'https://pypi.org/pypi/esphome-device-builder/json',
+    it('lists the versions of the Docker image in Docker mode', async () => {
+        cacheCatalog();
+        const dashboard = new Dashboard(createAdapter({ ...native }, null, logs));
+        const versions = await dashboard.getDashboardVersionDropDown(true);
+        expect(versions.map(entry => (typeof entry === 'string' ? entry : entry.label))).to.deep.equal([
+            'Latest verified (recommended): 2026.11.2',
+            'Always last available: 2026.12.0',
+            '2026.12.0',
+            '2026.11.2',
         ]);
     });
 
-    it('uses the runner token only on GitHub Actions', async () => {
-        const { GITHUB_ACTIONS, GITHUB_TOKEN } = process.env;
-        const authorizations: (string | null)[] = [];
-        globalThis.fetch = (_input, options) => {
-            authorizations.push(new Headers(options?.headers).get('Authorization'));
-            return Promise.resolve(Response.json([{ name: '2026.11.0' }]));
-        };
-
-        try {
-            process.env.GITHUB_TOKEN = ' example-ci-token ';
-            for (const actions of ['false', 'true']) {
-                process.env.GITHUB_ACTIONS = actions;
-                const dashboard = new Dashboard(createAdapter(native, null, logs));
-                await dashboard.getDashboardVersionDropDown();
-            }
-        } finally {
-            if (GITHUB_ACTIONS === undefined) {
-                delete process.env.GITHUB_ACTIONS;
-            } else {
-                process.env.GITHUB_ACTIONS = GITHUB_ACTIONS;
-            }
-            if (GITHUB_TOKEN === undefined) {
-                delete process.env.GITHUB_TOKEN;
-            } else {
-                process.env.GITHUB_TOKEN = GITHUB_TOKEN;
-            }
-        }
-
-        expect(authorizations).to.deep.equal([null, 'Bearer example-ci-token']);
-    });
-
-    it('warns once when GitHub rate-limits startup and uses the last successful list', async () => {
-        let githubRequests = 0;
-        globalThis.fetch = input => {
-            if (typeof input === 'string' && input.includes('github.com')) {
-                githubRequests++;
-                return Promise.resolve(new Response(null, { status: 403, headers: { 'x-ratelimit-remaining': '0' } }));
-            }
-            return Promise.resolve(Response.json({ releases: { '12.3.0': [{}] } }));
-        };
-        const cached = JSON.stringify([{ name: '2026.10.0' }]);
-        logs.states['_ESPHomeDashboard.versionCache'] = cached;
+    it('keeps the configured and the installed version selectable', async () => {
+        cacheCatalog();
+        logs.states['_ESPHomeDashboard.selectedVersion'] = '2026.6.5';
         const config = {
             ...native,
-            ESPHomeDashboardEnabled: true,
-            ESPHomeDashboardDocker: true,
-            ESPHomeDashboardVersion: 'Always last available',
+            ESPHomeDashboardVersion: '2027.1.0b1',
+            PillowVersion: '11.0.0',
+            DeviceBuilderVersion: '1.0.0',
         };
         const dashboard = new Dashboard(createAdapter(config, null, logs));
-        let startedVersion: string | undefined;
-        dashboard.startDockerContainer = version => {
-            startedVersion = version;
-            return Promise.resolve();
-        };
+        const versions = await dashboard.getDashboardVersionDropDown();
+        expect(versions).to.deep.include({ label: '2027.1.0b1', value: '2027.1.0b1' });
+        expect(versions).to.deep.include({ label: '2026.6.5', value: '2026.6.5' });
+        expect(await dashboard.getPillowVersionDropDown()).to.deep.include({ label: '11.0.0', value: '11.0.0' });
+        expect(await dashboard.getDeviceBuilderVersionDropDown()).to.deep.include({ label: '1.0.0', value: '1.0.0' });
+    });
 
-        await dashboard.start();
-        const options = await dashboard.getDashboardVersionDropDown();
-        expect(options).to.deep.include({ label: '2026.10.0', value: '2026.10.0' });
-        expect(startedVersion).to.equal('2026.10.0');
-        expect(logs.states['_ESPHomeDashboard.versionCache']).to.equal(cached);
-        expect(githubRequests).to.equal(1);
-        expect(logs.warn.filter(warning => warning.includes('GitHub API rate limit reached'))).to.have.length(1);
+    it('starts a fixed version without any request', async () => {
+        const urls = forbidRequests();
+        expect(await startWith({ ESPHomeDashboardVersion: ' v2026.6.5' })).to.equal('2026.6.5');
+        expect(urls).to.deep.equal([]);
+        expect(logs.warn).to.deep.equal([]);
+    });
+
+    it('starts the verified version, not the newest one', async () => {
+        cacheCatalog();
+        const urls = forbidRequests();
+        // the default of new installations
+        expect(await startWith({})).to.equal('2026.11.2');
+        expect(await startWith({ ESPHomeDashboardVersion: 'Latest verified (recommended): 2026.10.0' })).to.equal(
+            '2026.11.2',
+        );
+        expect(logs.states['_ESPHomeDashboard.selectedVersion']).to.equal('2026.11.2');
+        expect(urls).to.deep.equal([]);
+    });
+
+    it('starts the newest version with "Always last available", in Docker the newest image', async () => {
+        cacheCatalog();
+        expect(await startWith({ ESPHomeDashboardVersion: 'Always last available' })).to.equal('2026.12.0');
+
+        // Native: stopped by the YAML directory, after the version is known and before Python is prepared
+        const file = path.join(__dirname, 'dashboard.ts', 'config');
+        YamlFileManager.getDirectory = () => ({ dir: file, custom: true });
+        await startWith({ ESPHomeDashboardVersion: 'Always last available', ESPHomeDashboardDocker: false });
+        expect(logs.states['_ESPHomeDashboard.selectedVersion']).to.equal('2026.12.1');
+        expect(logs.warn.some(message => message.includes('resolves to 2026.12.1'))).to.equal(true);
+    });
+
+    it('starts the verified version of the shipped catalog while GitHub Pages cannot be reached', async () => {
+        const urls = forbidRequests();
+        const shipped = JSON.parse(readFileSync(path.join(__dirname, '..', 'data', 'versions.json'), 'utf8'));
+        // not used: possibly installed with "Always last available"
+        logs.states['_ESPHomeDashboard.selectedVersion'] = '2099.1.0';
+        expect(await startWith({ ESPHomeDashboardVersion: 'Latest verified' })).to.equal(
+            shipped.esphome.latestVerified,
+        );
+        expect(urls).to.have.length(1);
+        expect(logs.warn).to.have.length(1);
         expect(logs.error).to.deep.equal([]);
     });
 
+    it('starts nothing instead of an unverified version when no catalog can be read', async () => {
+        const getCatalog = VersionManager.prototype.getCatalog;
+        VersionManager.prototype.getCatalog = () => Promise.resolve(undefined);
+        try {
+            logs.states['_ESPHomeDashboard.selectedVersion'] = '2026.12.1';
+            expect(await startWith({ ESPHomeDashboardVersion: 'Latest verified' })).to.equal(undefined);
+            expect(logs.states['_ESPHomeDashboard.status']).to.equal('failed');
+            expect(logs.error).to.have.length(1);
+            // unverified by choice: the version used last
+            expect(await startWith({ ESPHomeDashboardVersion: 'Always last available' })).to.equal('2026.12.1');
+        } finally {
+            VersionManager.prototype.getCatalog = getCatalog;
+        }
+    });
+
+    it('removes the version lists cached by earlier adapter versions', async () => {
+        const deleted: string[] = [];
+        const adapter = createAdapter({ ...native, ESPHomeDashboardEnabled: false }, null, logs);
+        const existing = '_ESPHomeDashboard.versionCache';
+        adapter.getObjectAsync = ((id: string) =>
+            Promise.resolve(id === existing ? {} : null)) as unknown as DashboardAdapter['getObjectAsync'];
+        adapter.delObjectAsync = (id: string) => {
+            deleted.push(id);
+            return Promise.resolve();
+        };
+        const dashboard = new Dashboard(adapter);
+        dashboard.removeLeftoverContainer = () => Promise.resolve();
+        await dashboard.start();
+        expect(deleted).to.deep.equal([existing]);
+    });
+
     it('does not start the dashboard when the chosen YAML directory cannot be used', async () => {
-        globalThis.fetch = () => Promise.resolve(Response.json([]));
+        cacheCatalog();
         YamlFileManager.getDirectory = () => {
             throw new Error('The ESPHome configuration directory / cannot be used, it is the root of the file system');
         };
@@ -301,7 +397,7 @@ describe('Dashboard version requests', () => {
     });
 
     it('does not install or start the native dashboard when the chosen YAML directory cannot be created', async () => {
-        globalThis.fetch = () => Promise.resolve(Response.json([]));
+        cacheCatalog();
         const dir = await mkdtemp(path.join(tmpdir(), 'esphome-native-'));
         try {
             const file = path.join(dir, 'file');
@@ -323,7 +419,7 @@ describe('Dashboard version requests', () => {
     });
 
     it('names a chosen YAML directory and the backup it is not part of', async () => {
-        globalThis.fetch = () => Promise.resolve(Response.json([]));
+        cacheCatalog();
         YamlFileManager.getDirectory = () => ({ dir: '/srv/esphome', custom: true });
         const dashboard = new Dashboard(createAdapter({ ...native, ESPHomeDashboardEnabled: false }, null, logs));
         dashboard.removeLeftoverContainer = () => Promise.resolve();

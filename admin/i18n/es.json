@@ -29,7 +29,7 @@
     "hlpBleForwardInstance": "Instancia del adaptador BLE (ioBroker.ble2) que recibe los anuncios Bluetooth de los dispositivos con bluetooth_proxy. Los decodifica (BTHome, Xiaomi, ...) y crea los estados.",
     "hlpDeviceBuilderVersion": "Versión de ESPHome Device Builder, que proporciona el panel a partir de ESPHome 2026.7.0. \"Auto Detect\" instala la versión más reciente compatible con la versión de ESPHome seleccionada",
     "hlpDiscoveryListeningAddress": "Descubrir solo dispositivos en esta interfaz",
-    "hlpESPHomeDashboardVersion": "Elija qué versión de ESPHome Dashboard debe usarse",
+    "hlpESPHomeDashboardVersion": "Versión de ESPHome del panel. \"Latest verified\" es la versión más reciente probada con este adaptador, \"Always last available\" la más reciente, probada o no. Se puede escribir cualquier otra versión",
     "hlpGetStationId": "Envíe la acción seleccionada al adaptador para el dispositivo ingresado actualmente.",
     "hlpInputApiPassword": "Contraseña de API (heredada, solo ESPHome anterior a 2026.1, ¡use una clave de cifrado!)",
     "hlpInputDeviceIP": "Seleccione el dispositivo existente o ingrese la IP del nuevo dispositivo",
@@ -108,5 +108,8 @@
     "hlpPythonVersion": "Python del entorno del panel, una versión (3.13.2) o un rango (3.12 = la 3.12.x más reciente). Otra versión vuelve a crear el entorno en el próximo inicio. Predeterminado: 3.13.2",
     "lblESPHomeConfigDirectory": "Directorio YAML",
     "hlpESPHomeConfigDirectory": "Directorio de los archivos YAML para el panel y la gestión de archivos YAML. Vacío: iobroker-data/esphome.<instancia>. El usuario de ioBroker necesita permisos de lectura y escritura. No se incluye en la copia de seguridad de ESPHome de BackItUp, haga usted mismo la copia",
-    "errPythonVersion": "Versión de Python no válida, p. ej. 3.13.2 o 3.12"
+    "errPythonVersion": "Versión de Python no válida, p. ej. 3.13.2 o 3.12",
+    "lblRefreshVersions": "Actualizar lista de versiones",
+    "hlpRefreshVersions": "Busca nuevas versiones ahora. El adaptador lo hace por sí mismo como máximo una vez al día",
+    "errRefreshVersions": "No se pudo actualizar la lista de versiones, se sigue usando la última conocida. Inténtelo de nuevo más tarde"
 }

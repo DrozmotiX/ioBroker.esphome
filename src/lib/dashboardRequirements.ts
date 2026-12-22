@@ -74,7 +74,7 @@ export function usesDeviceBuilder(esphomeVersion: string): boolean {
  * @param setting - configured version
  * @returns true for a fixed version
  */
-function isFixedVersion(setting: string): boolean {
+export function isFixedVersion(setting: string): boolean {
     return !!setting && setting !== autoDetect && setting !== 'Always last available';
 }
 

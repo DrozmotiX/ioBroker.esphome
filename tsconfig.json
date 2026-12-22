@@ -37,6 +37,6 @@
         "sourceMap": true,
         "inlineSourceMap": false
     },
-    "include": ["src/**/*.ts", "test/**/*.ts"],
+    "include": ["src/**/*.ts", "scripts/**/*.ts", "test/**/*.ts"],
     "exclude": ["build/**", "node_modules/**", "widgets/**"]
 }

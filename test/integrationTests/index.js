@@ -5,7 +5,7 @@ const docker_dashboard_tests = require('./docker_dashboard_tests');
 const e2e_device_tests = require('./e2e_device_tests');
 const known_device_tests = require('./known_device_tests');
 const settings_cleanup_tests = require('./settings_cleanup_tests');
-const version_fetch_tests = require('./version_fetch_tests');
+const version_catalog_tests = require('./version_catalog_tests');
 const version_migration_tests = require('./version_migration_tests');
 const yaml_file_tests = require('./yaml_file_tests');
 
@@ -27,7 +27,6 @@ exports.runTests = function (suite) {
     }
 
     dashboard_tests.runTests(dashboardSuite);
-    version_fetch_tests.runTests(dashboardSuite);
 
     // The dashboard in Docker ("Use Docker Integration", beta) needs a Docker daemon and pulls the ESPHome
     // image (about 1 GB). Executed by the "Dashboard Integration" workflow as its own job, or locally via:
@@ -45,6 +44,9 @@ exports.runTests = function (suite) {
         console.log('Skipping ESPHome end-to-end device suite, set ESPHOME_E2E_DEVICE_BINARY to run it');
     }
     e2e_device_tests.runTests(runE2eTests ? suite : suite.skip);
+
+    // Runs always: the dashboard integration stays disabled, only the version lists are asked for
+    version_catalog_tests.runTests(suite);
 
     // Runs always: the migration keeps the dashboard integration disabled, so it needs no Python
     version_migration_tests.runTests(suite);

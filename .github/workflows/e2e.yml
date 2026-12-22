@@ -7,8 +7,9 @@ name: E2E
 # test/integrationTests/e2e_device_tests.js starts it, adds it to the adapter like the admin UI does
 # and checks states and commands in both directions plus the reconnect handling.
 #
-# Runs for pull requests and pushes to main/v2 with the ESPHome version pinned in
-# test/e2e/requirements.txt. New ESPHome releases arrive as Dependabot PRs bumping that file.
+# Runs for pull requests and pushes to main/v2 with the ESPHome version pinned in requirements.txt ("Latest
+# verified"). New ESPHome releases arrive as Dependabot PRs bumping that file, this workflow is one of the tests they
+# have to pass (docs/en/05.hintergrund/03.versionskatalog.md). A manual run with another version changes nothing there.
 # Push is limited to the target branches, otherwise a branch with an open PR runs twice
 # (once for the push, once for the pull request).
 on:
@@ -20,7 +21,7 @@ on:
     workflow_dispatch:
         inputs:
             esphome-version:
-                description: 'ESPHome version to build the test device with, e.g. 2026.9.1. Empty = pinned version from test/e2e/requirements.txt'
+                description: 'ESPHome version to build the test device with, e.g. 2026.9.1. Empty = pinned version from requirements.txt'
                 required: false
                 default: ''
 
@@ -52,7 +53,7 @@ jobs:
               with:
                   python-version: '3.13'
                   cache: 'pip'
-                  cache-dependency-path: test/e2e/requirements.txt
+                  cache-dependency-path: requirements.txt
 
             - name: Install ESPHome
               env:
@@ -62,10 +63,17 @@ jobs:
                   if [ -n "$REQUESTED_VERSION" ]; then
                       pip install "esphome==$REQUESTED_VERSION"
                   else
-                      pip install -r test/e2e/requirements.txt
+                      pip install -r requirements.txt
+                      REQUESTED_VERSION=$(sed -nE 's/^esphome==([^[:space:]#]+).*/\1/p' requirements.txt)
                   fi
-                  echo "ESPHOME_VERSION=$(esphome version | awk '{print $2}')" >> "$GITHUB_ENV"
                   esphome version
+                  INSTALLED_VERSION=$(esphome version | awk '{print $2}')
+                  if [ "$INSTALLED_VERSION" != "$REQUESTED_VERSION" ]; then
+                      echo "::error::ESPHome $INSTALLED_VERSION is installed instead of $REQUESTED_VERSION"
+                      exit 1
+                  fi
+                  # Also compared with the version the device reports, see e2e_device_tests.js
+                  echo "ESPHOME_VERSION=$INSTALLED_VERSION" >> "$GITHUB_ENV"
 
             # PlatformIO downloads the host platform and libraries (noise-c, libsodium) on the first build
             - uses: actions/cache@v6
@@ -82,8 +90,9 @@ jobs:
             # The integration test starts the compiled adapter from build/
             - run: npm run build
 
+            # Red when a test is skipped or none is found: a green run releases the ESPHome version
             - name: Run end-to-end tests
-              run: npm run test:integration -- --grep "E2E"
+              run: npm run test:integration -- --grep "E2E" --forbid-pending --fail-zero
 
             - name: Summary
               if: always()

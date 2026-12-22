@@ -110,6 +110,13 @@ const stateAttrb: Record<string, StateAttribute> = {
         write: false,
         role: 'text',
     },
+    versionCatalog: {
+        name: 'Cached ESPHome version catalog',
+        type: 'string',
+        read: true,
+        write: false,
+        role: 'json',
+    },
     dashboardStatus: {
         name: 'ESPHome Dashboard status, shown in the dashboard tab',
         type: 'string',

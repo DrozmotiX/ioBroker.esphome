@@ -16,7 +16,7 @@
  * ESPHOME_E2E_DEVICE_BINARY points to the compiled executable. It runs in the "E2E" workflow
  * (.github/workflows/e2e.yml), or locally:
  *
- *   pip install esphome
+ *   pip install -r requirements.txt
  *   esphome compile test/e2e/esphome-device.yaml
  *   npm run build
  *   ESPHOME_E2E_DEVICE_BINARY=test/e2e/.esphome/build/iobroker-e2e/.pioenvs/iobroker-e2e/program \
@@ -335,8 +335,12 @@ exports.runTests = function (suite) {
                 await waitForAckedState(
                     harness,
                     `${DEVICE_PREFIX}.info.esphomeVersion`,
-                    val => /^\d{4}\.\d+\.\d+/.test(String(val)),
-                    'an ESPHome version',
+                    // The E2E workflow sets the version it built the device with
+                    val =>
+                        process.env.ESPHOME_VERSION
+                            ? val === process.env.ESPHOME_VERSION
+                            : /^\d{4}\.\d+\.\d+/.test(String(val)),
+                    `ESPHome version ${process.env.ESPHOME_VERSION ?? ''}`,
                 );
             });
 
@@ -439,7 +443,13 @@ exports.runTests = function (suite) {
                     return state?.ack && state.val === 'hello ioBroker' && state.ts > afterStartup;
                 }, 'a periodic report from the TextSensor');
                 await writeCommand(harness, id, 'local text');
-                await waitForAckedState(harness, id, val => val === 'local text', 'to acknowledge the local write', 5000);
+                await waitForAckedState(
+                    harness,
+                    id,
+                    val => val === 'local text',
+                    'to acknowledge the local write',
+                    5000,
+                );
             });
 
             it('sets a Text', async () => {
@@ -581,7 +591,12 @@ exports.runTests = function (suite) {
                 const restartedAt = Date.now();
                 await device.start();
                 await waitForAckedState(harness, ONLINE_STATE, val => val === true, 'to be true again', 60000);
-                await waitForAckedState(harness, UNREACHABLE_STATE, val => val === false, 'to be false after reconnect');
+                await waitForAckedState(
+                    harness,
+                    UNREACHABLE_STATE,
+                    val => val === false,
+                    'to be false after reconnect',
+                );
                 await waitForAckedState(
                     harness,
                     CONNECTED_DEVICES_STATE,

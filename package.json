@@ -75,7 +75,7 @@
     "build:ts": "build-adapter ts",
     "postbuild:ts": "node scripts/postbuild.js",
     "watch:ts": "build-adapter ts --watch",
-    "test:unit": "mocha --config test/mocharc.custom.json \"src/**/*.test.ts\"",
+    "test:unit": "mocha --config test/mocharc.custom.json \"src/**/*.test.ts\" \"scripts/**/*.test.ts\"",
     "test:package": "mocha test/package --exit",
     "test:integration": "mocha test/integration --exit",
     "test": "npm run test:unit && npm run test:package",
@@ -85,6 +85,7 @@
     "format": "prettier . --write --ignore-path .gitignore --ignore-path prettier.ignore",
     "format:check": "prettier . --check --ignore-path .gitignore --ignore-path prettier.ignore",
     "translate": "translate-adapter",
+    "catalog": "node -r ts-node/register/transpile-only scripts/versionCatalog.ts",
     "release": "release-script",
     "dev-server": "dev-server"
   },

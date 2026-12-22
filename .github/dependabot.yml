@@ -31,13 +31,12 @@ updates:
       cooldown:
           default-days: 7
 
-    # ESPHome version of the end-to-end test device, see .github/workflows/e2e.yml
+    # Latest verified ESPHome version (requirements.txt), see docs/en/05.hintergrund/03.versionskatalog.md.
+    # One pull request at a time: it is replaced when a newer version is released before it is merged.
     - package-ecosystem: 'pip'
-      directory: '/test/e2e'
+      directory: '/'
       schedule:
-          interval: 'cron'
-          timezone: 'Europe/Berlin'
-          cronjob: '21 1 2 * *'
-      open-pull-requests-limit: 15
+          interval: 'daily'
+      open-pull-requests-limit: 1
       cooldown:
           default-days: 7

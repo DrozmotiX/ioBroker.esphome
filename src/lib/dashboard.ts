@@ -1,9 +1,9 @@
 /**
  * ESPHome Dashboard Module
  * Handles everything around the ESPHome Dashboard integrated in the adapter: migration of the
- * dashboard configuration, lookup of the available ESPHome, Pillow and ESPHome Device Builder
- * versions, the version dropDowns of the adapter configuration and the dashboard process started
- * through autopy, or the dashboard container started through the docker plugin of ioBroker.
+ * dashboard configuration, the version to install (version catalog, see versionManager.ts), the version
+ * dropDowns of the adapter configuration and the dashboard process started through autopy, or the
+ * dashboard container started through the docker plugin of ioBroker.
  */
 
 import type DockerPlugin from '@iobroker/plugin-docker';
@@ -14,10 +14,12 @@ import { buildDashboardUrl } from './dashboardApi';
 import {
     autoDetect,
     buildRequirements,
-    compareVersions,
+    isFixedVersion,
     normalizeVersion,
     usesDeviceBuilder,
 } from './dashboardRequirements';
+import { ALWAYS_LAST_AVAILABLE, dynamicVersion, LATEST_VERIFIED, resolveVersion } from './versionCatalog';
+import VersionManager from './versionManager';
 import YamlFileManager from './yamlFileManager';
 
 /** Name of the autopy virtual environment the dashboard is installed in */
@@ -65,23 +67,6 @@ interface ResourceRegistry {
 /** One entry of a version dropDown in the adapter configuration */
 type VersionDropDownEntry = string | { label: string; value: string };
 
-/**
- * Read release names from the GitHub response or from a cache written by an earlier adapter version.
- *
- * @param releases - The release array, or an object keyed by release index
- */
-function dashboardReleaseNames(releases: unknown): string[] {
-    if (!releases || typeof releases !== 'object') {
-        return [];
-    }
-    const entries: unknown[] = Object.values(releases);
-    return entries.flatMap(release =>
-        release && typeof release === 'object' && 'name' in release && typeof release.name === 'string' && release.name
-            ? [release.name]
-            : [],
-    );
-}
-
 /** Adapter functions used by the dashboard, implemented by the Esphome adapter class in main.ts */
 export interface DashboardAdapter extends ioBroker.Adapter {
     /** Create or update a state, see Esphome.stateSetCreate() */
@@ -99,13 +84,12 @@ export interface DashboardAdapter extends ioBroker.Adapter {
     updateConnectionState(): Promise<void>;
 }
 
-// ESPHome version installations are pinned to. ESPHome 2026.7.x failed to install for a part of our
-// users (#463): the Pillow version selected here conflicted with the one ESPHome pins, and 2026.7.0
-// removed the built-in dashboard, both handled since (#479, see dashboardRequirements.ts). Both the
-// default for new installations and the one-time migration in migratePinnedVersions() point at the
-// last version known to work instead of "Always last available". Keep in sync with the "native"
-// defaults in io-package.json.
-const defaultDashboardVersion = '2026.6.5';
+/** State with the cached version catalog, see VersionManager */
+const versionCatalogState = '_ESPHomeDashboard.versionCatalog';
+/** Version lists cached by adapter versions without version catalog, removed on the start */
+const obsoleteVersionStates = ['versionCache', 'pillowVersionCache', 'deviceBuilderVersionCache'].map(
+    name => `_ESPHomeDashboard.${name}`,
+);
 
 // States holding whether the one-time migrations already ran: away from "Always last available" for
 // the ESPHome version, and to "Auto Detect" for the Pillow version.
@@ -300,10 +284,8 @@ class Dashboard {
     private startLogWrite: Promise<void> | undefined;
     /** The start log changed while it was written */
     private startLogChanged = false;
-    /** Share in-flight and completed version lookups between startup and Admin requests. */
-    private dashboardVersions?: Promise<string[]>;
-    private pillowVersions?: Promise<string[]>;
-    private deviceBuilderVersions?: Promise<string[]>;
+    /** Available versions and the verified one, shared by the start and the version dropDowns */
+    private readonly versionManager: VersionManager;
 
     /**
      * Constructor for Dashboard
@@ -327,6 +309,23 @@ class Dashboard {
                 this.appendStartLog(message);
             },
         };
+        this.versionManager = new VersionManager({
+            log: this.log,
+            loadCache: async () => (await adapter.getStateAsync(versionCatalogState))?.val,
+            saveCache: async (cache, catalog) => {
+                await adapter.stateSetCreate(versionCatalogState, 'versionCatalog', cache);
+                await adapter.stateSetCreate(
+                    '_ESPHomeDashboard.newestVersion',
+                    'newestVersion',
+                    catalog.esphome.latest,
+                );
+                await adapter.stateSetCreate(
+                    '_ESPHomeDashboard.newestPillowVersion',
+                    'newestPillowVersion',
+                    catalog.pillow.versions[0],
+                );
+            },
+        });
     }
 
     /**
@@ -386,9 +385,9 @@ class Dashboard {
 
     /**
      * One-time migrations of the version settings:
-     * - an ESPHome version still on "Always last available" is pinned to the last version known to
-     *   work. The pinned default in io-package.json only applies to new installations, so without this
-     *   every existing installation would stay on a release line that could not be installed (#463).
+     * - an ESPHome version still on "Always last available", the default of old adapter versions, is changed to
+     *   "Latest verified". The default in io-package.json only applies to new installations, so without this
+     *   every existing installation would stay on releases that possibly cannot be installed (#463).
      * - the Pillow version is set to "Auto Detect". Every ESPHome release since 2024.12 pins the Pillow
      *   version it needs, any other selected version makes the installation fail (#479). Until now a
      *   Pillow version had to be selected, so a selected version tells nothing about the user's intent.
@@ -415,8 +414,8 @@ class Dashboard {
             }
 
             const migrated: Record<string, string> = {};
-            if (!versionMigrationDone && this.adapter.config.ESPHomeDashboardVersion === 'Always last available') {
-                migrated.ESPHomeDashboardVersion = defaultDashboardVersion;
+            if (!versionMigrationDone && this.adapter.config.ESPHomeDashboardVersion === ALWAYS_LAST_AVAILABLE) {
+                migrated.ESPHomeDashboardVersion = LATEST_VERIFIED;
             }
             if (!pillowMigrationDone && this.adapter.config.PillowVersion !== autoDetect) {
                 migrated.PillowVersion = autoDetect;
@@ -426,14 +425,14 @@ class Dashboard {
                 const adapterObj = await this.adapter.getForeignObjectAsync(`system.adapter.${this.adapter.namespace}`);
                 if (!adapterObj || !adapterObj.native) {
                     this.log.error(
-                        `Migration of the dashboard versions failed: could not read the configuration object of ${this.adapter.namespace}. Please select a fixed ESPHome Dashboard version and "${autoDetect}" as Pillow version in the adapter configuration.`,
+                        `Migration of the dashboard versions failed: could not read the configuration object of ${this.adapter.namespace}. Please select "${LATEST_VERIFIED}" as ESPHome Dashboard version and "${autoDetect}" as Pillow version in the adapter configuration.`,
                     );
                     return;
                 }
 
                 if (migrated.ESPHomeDashboardVersion) {
                     this.log.info(
-                        `Not every ESPHome release can be installed on every system, so your configuration has been migrated once from "Always last available" to the last version known to work: ESPHomeDashboardVersion = ${migrated.ESPHomeDashboardVersion}. Select "Always last available" again in the adapter configuration if you prefer to follow the newest release, this migration only runs once.`,
+                        `Not every ESPHome release can be installed on every system, so the ESPHome Dashboard version has been changed once from "${ALWAYS_LAST_AVAILABLE}" to "${LATEST_VERIFIED}", the newest version tested with this adapter. Select "${ALWAYS_LAST_AVAILABLE}" again in the adapter configuration if you prefer to follow the newest release, this migration only runs once.`,
                     );
                 }
                 if (migrated.PillowVersion) {
@@ -470,15 +469,15 @@ class Dashboard {
      * @param useDashBoardVersion - ESPHome Dashboard version which will be installed
      */
     warnUnpinnedVersions(useDashBoardVersion: string): void {
-        if (this.adapter.config.ESPHomeDashboardVersion === 'Always last available') {
+        if (dynamicVersion(this.adapter.config.ESPHomeDashboardVersion ?? '') === ALWAYS_LAST_AVAILABLE) {
             this.log.warn(
-                `ESPHome Dashboard version is set to "Always last available" and resolves to ${useDashBoardVersion || 'the newest release'}. Not every ESPHome release can be installed on every system. If the dashboard does not start, select a fixed version in the adapter configuration, ${defaultDashboardVersion} is known to work.`,
+                `ESPHome Dashboard version is set to "${ALWAYS_LAST_AVAILABLE}" and resolves to ${useDashBoardVersion || 'the newest release'}. Not every ESPHome release can be installed on every system. If the dashboard does not start, select "${LATEST_VERIFIED}" in the adapter configuration.`,
             );
         }
     }
 
     /**
-     * Get the available versions and start the ESPHome Dashboard process (if enabled)
+     * Determine the ESPHome version and start the ESPHome Dashboard process (if enabled)
      */
     async start(): Promise<void> {
         try {
@@ -494,6 +493,7 @@ class Dashboard {
                 },
                 native: {},
             });
+            await this.removeObsoleteVersionStates();
 
             // The dashboard tab of admin shows a hint and the start log until the dashboard answers
             this.startLog.length = 0;
@@ -527,12 +527,30 @@ class Dashboard {
                 // State does not exist
             }
 
-            const dashboardVersions = await (this.dashboardVersions ??= this.fetchAndCacheDashboardVersions());
-
-            // The version can also be typed in the adapter configuration (e.g. a beta release)
+            // The version can also be typed in the adapter configuration (e.g. a beta release). The version catalog
+            // is only needed, and only then requested, for "Latest verified" and "Always last available".
             const configuredVersion = normalizeVersion(this.adapter.config.ESPHomeDashboardVersion);
-            if (configuredVersion === 'Always last available') {
-                useDashBoardVersion = dashboardVersions[0] ?? '';
+            const selection = dynamicVersion(configuredVersion);
+            if (selection) {
+                const catalog = await this.versionManager.getCatalog();
+                if (catalog) {
+                    useDashBoardVersion = resolveVersion(
+                        catalog,
+                        selection,
+                        this.adapter.config.ESPHomeDashboardDocker,
+                    );
+                    this.log.info(
+                        `ESPHome Dashboard version "${selection}" is ${useDashBoardVersion} (version catalog of ${catalog.updatedAt})`,
+                    );
+                } else if (selection === LATEST_VERIFIED) {
+                    // Not replaced by the version used last or the newest one, neither has to be a verified one
+                    this.log.error(
+                        `The verified ESPHome version is unknown, the dashboard is not started. Select a fixed version in the adapter configuration.`,
+                    );
+                    await this.removeLeftoverContainer();
+                    await this.setStatus('failed');
+                    return;
+                }
             } else {
                 useDashBoardVersion = configuredVersion;
             }
@@ -546,12 +564,6 @@ class Dashboard {
             } else if (lastUsed != null) {
                 useDashBoardVersion = lastUsed;
             }
-
-            // Versions for the dropDowns of the adapter configuration
-            await Promise.all([
-                (this.pillowVersions ??= this.fetchAndCachePillowVersions()),
-                (this.deviceBuilderVersions ??= this.fetchAndCacheDeviceBuilderVersions()),
-            ]);
 
             if (this.adapter.config.ESPHomeDashboardEnabled) {
                 // Not awaited: only a hint, an older host answers only after a timeout
@@ -1028,153 +1040,17 @@ class Dashboard {
         }
     }
 
-    /** Fetch ESPHome releases, retaining the last successful list when GitHub is unavailable or rate-limited. */
-    private async fetchAndCacheDashboardVersions(): Promise<string[]> {
-        const cacheState = '_ESPHomeDashboard.versionCache';
-        try {
-            // GitHub Actions needs the runner's token to avoid anonymous rate limits on shared IPs.
-            // Repo checker E5049 flags every process.env access. This CI-only token read is intentional
-            // and leaves the shared process environment untouched in compact mode.
-            const token = process.env.GITHUB_ACTIONS === 'true' ? process.env.GITHUB_TOKEN?.trim() : undefined;
-            const response = await fetch(
-                'https://api.github.com/repos/esphome/esphome/releases',
-                token ? { headers: { Authorization: `Bearer ${token}` } } : undefined,
-            );
-            if (!response.ok) {
-                const rateLimited =
-                    response.status === 429 ||
-                    (response.status === 403 &&
-                        (response.headers.get('x-ratelimit-remaining') === '0' ||
-                            response.headers.has('retry-after') ||
-                            /rate limit/i.test(await response.text())));
-                throw new Error(
-                    rateLimited
-                        ? 'GitHub API rate limit reached'
-                        : `GitHub releases request failed with status ${response.status}: ${response.statusText}`,
-                );
-            }
-            const releases: unknown = await response.json();
-            const versions = dashboardReleaseNames(releases);
-            if (versions.length === 0) {
-                throw new Error('GitHub returned no ESPHome releases');
-            }
-            await this.adapter.stateSetCreate(cacheState, 'versionCache', JSON.stringify(releases));
-            await this.adapter.stateSetCreate('_ESPHomeDashboard.newestVersion', 'newestVersion', versions[0]);
-            return versions;
-        } catch (error) {
-            const reason = error instanceof Error ? error.message : String(error);
-            this.log.warn(`Unable to retrieve current Dashboard release versions, using cached values. ${reason}`);
-        }
-
-        try {
-            const cached = await this.adapter.getStateAsync(cacheState);
-            if (cached?.val) {
-                return dashboardReleaseNames(JSON.parse(String(cached.val)));
-            }
-        } catch {
-            // Missing or unreadable cache, the configured or last selected version can still be used.
-        }
-        return [];
-    }
-
-    /**
-     * Fetch Pillow versions from PyPI and cache them
-     *
-     * @returns Array of available Pillow versions
-     */
-    async fetchAndCachePillowVersions(): Promise<string[]> {
-        const fallbackVersions = ['12.2.0', '12.1.1', '12.0.0', '11.3.0', '11.2.0', '11.1.0'];
-
-        try {
-            const response = await fetch('https://pypi.org/pypi/pillow/json');
-            if (response.ok) {
-                const data = (await response.json()) as { releases: Record<string, unknown> };
-                const versions = Object.keys(data.releases)
-                    .filter(v => !v.includes('a') && !v.includes('b') && !v.includes('rc')) // Filter out alpha/beta/rc versions
-                    .sort((a, b) => compareVersions(b, a)) // Sort versions in descending order (newest first)
-                    .slice(0, 20); // Limit to 20 most recent versions
-
-                if (versions.length > 0) {
-                    // Cache the versions
-                    await this.adapter.stateSetCreate(
-                        `_ESPHomeDashboard.pillowVersionCache`,
-                        'pillowVersionCache',
-                        JSON.stringify(versions),
-                    );
-                    await this.adapter.stateSetCreate(
-                        `_ESPHomeDashboard.newestPillowVersion`,
-                        'newestPillowVersion',
-                        versions[0],
-                    );
-                    this.log.debug(`Fetched ${versions.length} Pillow versions from PyPI, newest: ${versions[0]}`);
-                    return versions;
+    /** Remove the version lists earlier adapter versions cached, the one of ESPHome was the whole answer of GitHub */
+    private async removeObsoleteVersionStates(): Promise<void> {
+        for (const id of obsoleteVersionStates) {
+            try {
+                if (await this.adapter.getObjectAsync(id)) {
+                    await this.adapter.delObjectAsync(id);
                 }
-                this.log.warn('No stable Pillow versions found on PyPI, using cached or fallback versions');
-            } else {
-                this.log.warn(`Unable to fetch Pillow versions from PyPI: ${response.status}, using cached values`);
+            } catch (error) {
+                this.log.debug(`State ${id} could not be removed: ${String(error)}`);
             }
-        } catch (error) {
-            const reason = error instanceof Error && error.message ? error.message : String(error);
-            this.log.warn(`Error fetching Pillow versions from PyPI: ${reason}, using cached or fallback versions`);
         }
-
-        // Try to load from cache
-        try {
-            const cachedPillowVersions = await this.adapter.getStateAsync(`_ESPHomeDashboard.pillowVersionCache`);
-            if (cachedPillowVersions && cachedPillowVersions.val) {
-                const versions: unknown = JSON.parse(String(cachedPillowVersions.val));
-                if (Array.isArray(versions) && versions.length > 0) {
-                    const cachedVersions = versions.filter((version): version is string => typeof version === 'string');
-                    if (cachedVersions.length > 0) {
-                        this.log.info(`Loaded ${cachedVersions.length} Pillow versions from cache`);
-                        return cachedVersions;
-                    }
-                }
-            }
-        } catch {
-            // Cache read failed, will use fallback
-        }
-
-        // Use fallback versions
-        this.log.info(`Using ${fallbackVersions.length} fallback Pillow versions`);
-        return fallbackVersions;
-    }
-
-    /**
-     * Fetch the ESPHome Device Builder versions from PyPI for the version dropDown and cache them
-     *
-     * @returns the newest 20 releases, newest first, the cached ones when PyPI cannot be reached
-     */
-    async fetchAndCacheDeviceBuilderVersions(): Promise<string[]> {
-        const cacheState = `_ESPHomeDashboard.deviceBuilderVersionCache`;
-        try {
-            const response = await fetch('https://pypi.org/pypi/esphome-device-builder/json');
-            if (!response.ok) {
-                throw new Error(`status ${response.status}`);
-            }
-            const data = (await response.json()) as { releases: Record<string, { yanked?: boolean }[]> };
-            const versions = Object.entries(data.releases)
-                // Without pre-releases and releases which were removed or yanked
-                .filter(([version, files]) => /^\d+(\.\d+)*$/.test(version) && files.some(file => !file.yanked))
-                .map(([version]) => version)
-                .sort((a, b) => compareVersions(b, a))
-                .slice(0, 20);
-            await this.adapter.stateSetCreate(cacheState, 'deviceBuilderVersionCache', JSON.stringify(versions));
-            return versions;
-        } catch (error) {
-            const reason = error instanceof Error && error.message ? error.message : String(error);
-            this.log.debug(`Unable to fetch ESPHome Device Builder versions from PyPI: ${reason}`);
-        }
-
-        try {
-            const cached = await this.adapter.getStateAsync(cacheState);
-            if (cached && cached.val) {
-                return JSON.parse(String(cached.val)) as string[];
-            }
-        } catch {
-            // No usable cache, only "Auto Detect" can be selected
-        }
-        return [];
     }
 
     /**
@@ -1442,19 +1318,65 @@ class Dashboard {
     }
 
     /**
+     * Update the version catalog now (button in the adapter configuration)
+     *
+     * @returns true when the versions are up to date
+     */
+    async refreshVersions(): Promise<boolean> {
+        return this.versionManager.refresh();
+    }
+
+    /**
      * Entries of the ESPHome Dashboard version dropDown in the adapter configuration
      *
-     * @returns dropDown entries, "Always last available" first
+     * @param docker - list the versions of the Docker image instead of the Python package
+     * @returns dropDown entries, the dynamic versions first with the version they stand for right now
      */
-    async getDashboardVersionDropDown(): Promise<VersionDropDownEntry[]> {
-        const versions = await (this.dashboardVersions ??= this.fetchAndCacheDashboardVersions());
+    async getDashboardVersionDropDown(
+        docker: boolean = this.adapter.config.ESPHomeDashboardDocker,
+    ): Promise<VersionDropDownEntry[]> {
+        const catalog = await this.versionManager.getCatalog();
+        const label = (text: string, selection: typeof LATEST_VERIFIED | typeof ALWAYS_LAST_AVAILABLE): string =>
+            catalog ? `${text}: ${resolveVersion(catalog, selection, docker)}` : text;
         const dropDownEntry: VersionDropDownEntry[] = [
-            'Always last available',
+            { label: label(`${LATEST_VERIFIED} (recommended)`, LATEST_VERIFIED), value: LATEST_VERIFIED },
+            { label: label(ALWAYS_LAST_AVAILABLE, ALWAYS_LAST_AVAILABLE), value: ALWAYS_LAST_AVAILABLE },
+            ...((docker ? catalog?.docker : catalog?.esphome)?.versions ?? []).map(version => ({
+                label: version,
+                value: version,
+            })),
+        ];
+        // The configured version and the one used last stay selectable, also when the catalog does not know them
+        const configured = normalizeVersion(this.adapter.config.ESPHomeDashboardVersion);
+        const lastUsed = await this.adapter.getStateAsync('_ESPHomeDashboard.selectedVersion').catch(() => undefined);
+        for (const version of [configured, lastUsed?.val ? String(lastUsed.val) : '']) {
+            if (version && !dynamicVersion(version)) {
+                this.ensureVersionInDropDown(dropDownEntry, version);
+            }
+        }
+        return dropDownEntry;
+    }
+
+    /**
+     * Entries of the version dropDown of a package installed next to ESPHome
+     *
+     * @param component - component of the version catalog
+     * @param configured - configured version
+     * @returns dropDown entries, "Auto Detect" first
+     */
+    private async getPackageVersionDropDown(
+        component: 'pillow' | 'deviceBuilder',
+        configured: string,
+    ): Promise<VersionDropDownEntry[]> {
+        const versions = (await this.versionManager.getCatalog())?.[component].versions ?? [];
+        const dropDownEntry: VersionDropDownEntry[] = [
+            autoDetect,
             ...versions.map(version => ({ label: version, value: version })),
         ];
-        // The version new installations default to must always be selectable, also
-        // when the release list could not be retrieved from GitHub
-        this.ensureVersionInDropDown(dropDownEntry, defaultDashboardVersion);
+        // A selected version must stay selectable, also when the catalog does not know it
+        if (isFixedVersion(configured)) {
+            this.ensureVersionInDropDown(dropDownEntry, configured);
+        }
         return dropDownEntry;
     }
 
@@ -1464,9 +1386,8 @@ class Dashboard {
      * @returns dropDown entries, "Auto Detect" first
      */
     async getPillowVersionDropDown(): Promise<VersionDropDownEntry[]> {
-        const versions = await (this.pillowVersions ??= this.fetchAndCachePillowVersions());
         // "Always last available" is not offered: the newest Pillow conflicts with the version ESPHome pins.
-        return [autoDetect, ...versions.map(version => ({ label: version, value: version }))];
+        return this.getPackageVersionDropDown('pillow', this.adapter.config.PillowVersion);
     }
 
     /**
@@ -1475,17 +1396,7 @@ class Dashboard {
      * @returns dropDown entries, "Auto Detect" first
      */
     async getDeviceBuilderVersionDropDown(): Promise<VersionDropDownEntry[]> {
-        const versions = await (this.deviceBuilderVersions ??= this.fetchAndCacheDeviceBuilderVersions());
-        const dropDownEntry: VersionDropDownEntry[] = [autoDetect];
-        for (const version of versions) {
-            dropDownEntry.push({ label: version, value: version });
-        }
-        // A selected version must stay selectable, also when the release list could not be retrieved
-        const configured = this.adapter.config.DeviceBuilderVersion;
-        if (configured && configured !== autoDetect) {
-            this.ensureVersionInDropDown(dropDownEntry, configured);
-        }
-        return dropDownEntry;
+        return this.getPackageVersionDropDown('deviceBuilder', this.adapter.config.DeviceBuilderVersion);
     }
 }
 

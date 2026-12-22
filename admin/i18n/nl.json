@@ -29,7 +29,7 @@
     "hlpBleForwardInstance": "Instantie van de BLE-adapter (ioBroker.ble2) die de Bluetooth-advertenties van apparaten met bluetooth_proxy ontvangt. Deze decodeert ze (BTHome, Xiaomi, ...) en maakt de toestanden aan.",
     "hlpDeviceBuilderVersion": "Versie van ESPHome Device Builder, die het dashboard vanaf ESPHome 2026.7.0 levert. \"Auto Detect\" installeert de nieuwste versie die de gekozen ESPHome-versie ondersteunt",
     "hlpDiscoveryListeningAddress": "Ontdek alleen apparaten op deze interface",
-    "hlpESPHomeDashboardVersion": "Kies welke versie van ESPHome Dashboard gebruikt moet worden",
+    "hlpESPHomeDashboardVersion": "ESPHome-versie van het dashboard. \"Latest verified\" is de nieuwste versie die met deze adapter is getest, \"Always last available\" de nieuwste, getest of niet. Elke andere versie kan worden ingetypt",
     "hlpGetStationId": "Stuur de geselecteerde actie naar de adapter voor het momenteel ingevoerde apparaat.",
     "hlpInputApiPassword": "API-wachtwoord (verouderd, alleen ESPHome vóór 2026.1, gebruik een coderingssleutel!)",
     "hlpInputDeviceIP": "Selecteer bestaand apparaat of voer IP van nieuw apparaat in",
@@ -108,5 +108,8 @@
     "hlpPythonVersion": "Python van de dashboardomgeving, een versie (3.13.2) of een bereik (3.12 = nieuwste 3.12.x). Een andere versie maakt de omgeving bij de volgende start opnieuw aan. Standaard: 3.13.2",
     "lblESPHomeConfigDirectory": "YAML-map",
     "hlpESPHomeConfigDirectory": "Map met de YAML-bestanden voor het dashboard en het YAML-bestandsbeheer. Leeg: iobroker-data/esphome.<instantie>. De ioBroker-gebruiker heeft lees- en schrijfrechten nodig. Niet opgenomen in de ESPHome-back-up van BackItUp, maak zelf een back-up",
-    "errPythonVersion": "Ongeldige Python-versie, bijv. 3.13.2 of 3.12"
+    "errPythonVersion": "Ongeldige Python-versie, bijv. 3.13.2 of 3.12",
+    "lblRefreshVersions": "Versielijst vernieuwen",
+    "hlpRefreshVersions": "Zoekt nu naar nieuwe versies. De adapter doet dit zelf hooguit één keer per dag",
+    "errRefreshVersions": "De versielijst kon niet worden vernieuwd, de laatst bekende wordt nog gebruikt. Probeer het later opnieuw"
 }

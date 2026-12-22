@@ -175,7 +175,7 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
             // Migrate from older adapter versions that only had ESPHomeDashboardIP
             await this.dashboard.migrateConfig();
 
-            // Move installations still on "Always last available" to the pinned versions, once
+            // Move installations still on "Always last available" to "Latest verified", once
             await this.dashboard.migratePinnedVersions();
 
             //ToDo: store default data into clientDetails object instead of global variable
@@ -190,7 +190,7 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
             // Try connecting to already known devices
             await this.tryKnownDevices();
 
-            // Get current available versions and start ESPHome Dashboard process (if enabled)
+            // Start ESPHome Dashboard process (if enabled)
             await this.dashboard.start();
 
             // Start MDNS discovery when enabled
@@ -1606,7 +1606,22 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                     this.sendTo(
                         obj.from,
                         obj.command,
-                        await this.dashboard.getDashboardVersionDropDown(),
+                        // "docker": the checkbox as shown, not yet saved
+                        await this.dashboard.getDashboardVersionDropDown(
+                            (obj.message as { docker?: boolean } | null)?.docker,
+                        ),
+                        obj.callback,
+                    );
+                    break;
+
+                // Button of the adapter configuration, the change of _versionsRefresh reloads the version lists
+                case 'refreshVersions':
+                    this.sendTo(
+                        obj.from,
+                        obj.command,
+                        (await this.dashboard.refreshVersions())
+                            ? { native: { _versionsRefresh: Date.now() } }
+                            : { error: 'errRefreshVersions' },
                         obj.callback,
                     );
                     break;

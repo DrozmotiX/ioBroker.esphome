@@ -1,6 +1,10 @@
 # Workflow for auto-merging Dependabot PRs
 # This workflow uses the action-automerge-dependabot action to automatically merge
-# Dependabot PRs based on the rules defined in .github/auto-merge.yml
+# Dependabot PRs based on the rules defined in .github/auto-merge.yml.
+#
+# Pull requests raising the ESPHome version in requirements.txt (branch dependabot/pip/...) have their own rules
+# (.github/auto-merge-esphome.yml) and are only merged after the tests of the ESPHome version really ran. Merging one
+# releases the version as "Latest verified", see docs/en/05.hintergrund/03.versionskatalog.md.
 
 name: Auto-Merge Dependabot PRs
 
@@ -18,20 +22,73 @@ jobs:
     # Only run if actor is dependabot
     if: github.actor == 'dependabot[bot]'
     
+    # 60 minutes for each of the two waiting steps and up to 60 minutes until GitHub knows whether it can merge
+    timeout-minutes: 190
+
     permissions:
       contents: write
       pull-requests: write
-      
+      # Read the results of the tests, start the version catalog workflow
+      checks: read
+      actions: write
+
+    env:
+      IS_ESPHOME_UPDATE: ${{ startsWith(github.head_ref, 'dependabot/pip/') }}
+
     steps:
+      # The action below also merges when a check was skipped or does not exist
+      - name: Wait for the tests of the ESPHome version
+        if: env.IS_ESPHOME_UPDATE == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          deadline=$((SECONDS + 3600))
+          for check in "dashboard-integration (native)" "dashboard-integration (docker)" "e2e"; do
+            while true; do
+              # Result of the latest run, empty while there is none. A failed request counts as "not finished yet".
+              result=$(gh api -X GET "repos/$REPOSITORY/commits/$HEAD_SHA/check-runs" -f check_name="$check" \
+                --jq '[.check_runs[] | select(.app.slug == "github-actions")] | sort_by(.started_at) | last
+                  | select(.status == "completed") | .conclusion' || true)
+              if [ "$result" = "success" ]; then
+                echo "$check: success"
+                break
+              fi
+              if [ -n "$result" ]; then
+                echo "::error::$check: $result, the ESPHome version is not verified"
+                exit 1
+              fi
+              if [ "$SECONDS" -ge "$deadline" ]; then
+                echo "::error::$check: no result after 60 minutes, the ESPHome version is not verified"
+                exit 1
+              fi
+              sleep 30
+            done
+          done
+
       - name: Auto-merge Dependabot PRs
         uses: iobroker-bot-orga/action-automerge-dependabot@v1
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          # Optional: Path to your auto-merge configuration file
-          # config-file-path: '.github/auto-merge.yml'
+          config-file-path: ${{ env.IS_ESPHOME_UPDATE == 'true' && '.github/auto-merge-esphome.yml' || '.github/auto-merge.yml' }}
           # Optional: Merge method (merge, squash, or rebase)
           # merge-method: 'squash'
           # Optional: Wait for other checks to complete
           # wait-for-checks: 'true'
           # Optional: Maximum time to wait for checks in seconds (default: 3600)
           # max-wait-time: '3600'
+
+      # A merge done with the GITHUB_TOKEN triggers no "push" workflow, starting one explicitly is allowed
+      - name: Publish the verified ESPHome version
+        if: env.IS_ESPHOME_UPDATE == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          PULL_REQUEST: ${{ github.event.pull_request.number }}
+        run: |
+          if [ "$(gh api "repos/$REPOSITORY/pulls/$PULL_REQUEST" --jq .merged)" = "true" ]; then
+            gh workflow run version-catalog.yml --repo "$REPOSITORY" --ref main
+          else
+            echo "Not merged, nothing to publish"
+          fi

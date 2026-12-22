@@ -29,7 +29,7 @@
     "hlpBleForwardInstance": "Instância do adaptador BLE (ioBroker.ble2) que recebe os anúncios Bluetooth dos dispositivos com bluetooth_proxy. Ela os decodifica (BTHome, Xiaomi, ...) e cria os estados.",
     "hlpDeviceBuilderVersion": "Versão do ESPHome Device Builder, que fornece o painel a partir do ESPHome 2026.7.0. \"Auto Detect\" instala a versão mais recente compatível com a versão do ESPHome selecionada",
     "hlpDiscoveryListeningAddress": "Descubra apenas dispositivos nesta interface",
-    "hlpESPHomeDashboardVersion": "Escolha qual versão do ESPHome Dashboard deve ser usada",
+    "hlpESPHomeDashboardVersion": "Versão do ESPHome do painel. \"Latest verified\" é a versão mais recente testada com este adaptador, \"Always last available\" a mais recente, testada ou não. Qualquer outra versão pode ser digitada",
     "hlpGetStationId": "Envie a ação selecionada ao adaptador para o dispositivo inserido atualmente.",
     "hlpInputApiPassword": "Senha da API (herdada, apenas ESPHome anterior a 2026.1, use a chave de criptografia!)",
     "hlpInputDeviceIP": "Selecione o dispositivo existente ou insira o IP do novo dispositivo",
@@ -108,5 +108,8 @@
     "hlpPythonVersion": "Python do ambiente do painel, uma versão (3.13.2) ou um intervalo (3.12 = a 3.12.x mais recente). Outra versão recria o ambiente na próxima inicialização. Padrão: 3.13.2",
     "lblESPHomeConfigDirectory": "Diretório YAML",
     "hlpESPHomeConfigDirectory": "Diretório dos ficheiros YAML para o painel e a gestão de ficheiros YAML. Vazio: iobroker-data/esphome.<instância>. O utilizador do ioBroker precisa de acesso de leitura e escrita. Não incluído na cópia de segurança ESPHome do BackItUp, faça a cópia por conta própria",
-    "errPythonVersion": "Versão do Python inválida, p. ex. 3.13.2 ou 3.12"
+    "errPythonVersion": "Versão do Python inválida, p. ex. 3.13.2 ou 3.12",
+    "lblRefreshVersions": "Atualizar lista de versões",
+    "hlpRefreshVersions": "Procura novas versões agora. O adaptador faz isso sozinho no máximo uma vez por dia",
+    "errRefreshVersions": "Não foi possível atualizar a lista de versões, a última conhecida continua a ser usada. Tente novamente mais tarde"
 }

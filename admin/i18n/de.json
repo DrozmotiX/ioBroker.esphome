@@ -29,7 +29,7 @@
     "hlpBleForwardInstance": "Instanz des BLE-Adapters (ioBroker.ble2), die die Bluetooth-Advertisements von Geräten mit bluetooth_proxy erhält. Sie dekodiert sie (BTHome, Xiaomi, ...) und legt die Zustände an.",
     "hlpDeviceBuilderVersion": "Version von ESPHome Device Builder, der das Dashboard ab ESPHome 2026.7.0 bereitstellt. \"Auto Detect\" installiert die neueste Version, die die gewählte ESPHome-Version unterstützt",
     "hlpDiscoveryListeningAddress": "Nur Geräte auf dieser Schnittstelle erkennen",
-    "hlpESPHomeDashboardVersion": "Auswählen welche Version von ESPHome Dashboard verwendet werden soll",
+    "hlpESPHomeDashboardVersion": "ESPHome-Version des Dashboards. \"Latest verified\" ist die neueste mit diesem Adapter getestete Version, \"Always last available\" die neueste, auch ungetestet. Jede andere Version kann eingetippt werden",
     "hlpGetStationId": "Senden Sie die ausgewählte Aktion an den Adapter für das aktuell eingegebene Gerät.",
     "hlpInputApiPassword": "API-Passwort (alt, nur ESPHome vor 2026.1, bitte Verschlüsselungsschlüssel verwenden!)",
     "hlpInputDeviceIP": "Ein vorhandenes Gerät auswählen oder die IP des neuen Geräts eingeben",
@@ -108,5 +108,8 @@
     "hlpPythonVersion": "Python der Dashboard-Umgebung, eine Version (3.13.2) oder ein Bereich (3.12 = neueste 3.12.x). Eine andere Version erstellt die Umgebung beim nächsten Start neu. Standard: 3.13.2",
     "lblESPHomeConfigDirectory": "YAML-Verzeichnis",
     "hlpESPHomeConfigDirectory": "Verzeichnis der YAML-Dateien für das Dashboard und die YAML-Dateiverwaltung. Leer: iobroker-data/esphome.<Instanz>. Der ioBroker-Benutzer braucht Lese- und Schreibrechte. Nicht Teil der ESPHome-Sicherung von BackItUp, selbst sichern",
-    "errPythonVersion": "Ungültige Python-Version, z. B. 3.13.2 oder 3.12"
+    "errPythonVersion": "Ungültige Python-Version, z. B. 3.13.2 oder 3.12",
+    "lblRefreshVersions": "Versionsliste aktualisieren",
+    "hlpRefreshVersions": "Fragt sofort nach neuen Versionen. Der Adapter macht das von sich aus höchstens einmal am Tag",
+    "errRefreshVersions": "Die Versionsliste konnte nicht aktualisiert werden, die letzte bekannte wird weiter verwendet. Bitte später erneut versuchen"
 }

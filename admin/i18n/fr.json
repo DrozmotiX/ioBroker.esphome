@@ -29,7 +29,7 @@
     "hlpBleForwardInstance": "Instance de l'adaptateur BLE (ioBroker.ble2) qui reçoit les annonces Bluetooth des appareils avec bluetooth_proxy. Elle les décode (BTHome, Xiaomi, ...) et crée les états.",
     "hlpDeviceBuilderVersion": "Version d'ESPHome Device Builder, qui fournit le tableau de bord à partir d'ESPHome 2026.7.0. \"Auto Detect\" installe la version la plus récente compatible avec la version d'ESPHome sélectionnée",
     "hlpDiscoveryListeningAddress": "Découvrez uniquement les appareils sur cette interface",
-    "hlpESPHomeDashboardVersion": "Choisissez quelle version d'ESPHome Dashboard doit être utilisée",
+    "hlpESPHomeDashboardVersion": "Version d'ESPHome du tableau de bord. \"Latest verified\" est la version la plus récente testée avec cet adaptateur, \"Always last available\" la plus récente, testée ou non. Toute autre version peut être saisie",
     "hlpGetStationId": "Envoie l'action sélectionnée à l'adaptateur pour le périphérique actuellement saisi.",
     "hlpInputApiPassword": "Mot de passe API (ancien, uniquement ESPHome avant 2026.1, veuillez utiliser la clé de cryptage !)",
     "hlpInputDeviceIP": "Sélectionnez l'appareil existant ou entrez l'adresse IP du nouvel appareil",
@@ -108,5 +108,8 @@
     "hlpPythonVersion": "Python de l'environnement du tableau de bord, une version (3.13.2) ou une plage (3.12 = la 3.12.x la plus récente). Une autre version recrée l'environnement au prochain démarrage. Par défaut : 3.13.2",
     "lblESPHomeConfigDirectory": "Répertoire YAML",
     "hlpESPHomeConfigDirectory": "Répertoire des fichiers YAML pour le tableau de bord et la gestion des fichiers YAML. Vide : iobroker-data/esphome.<instance>. L'utilisateur ioBroker doit avoir les droits de lecture et d'écriture. Non inclus dans la sauvegarde ESPHome de BackItUp, sauvegardez-le vous-même",
-    "errPythonVersion": "Version de Python invalide, par ex. 3.13.2 ou 3.12"
+    "errPythonVersion": "Version de Python invalide, par ex. 3.13.2 ou 3.12",
+    "lblRefreshVersions": "Actualiser la liste des versions",
+    "hlpRefreshVersions": "Recherche de nouvelles versions maintenant. L'adaptateur le fait de lui-même au plus une fois par jour",
+    "errRefreshVersions": "La liste des versions n'a pas pu être actualisée, la dernière connue reste utilisée. Veuillez réessayer plus tard"
 }

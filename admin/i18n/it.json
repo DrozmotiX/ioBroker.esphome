@@ -29,7 +29,7 @@
     "hlpBleForwardInstance": "Istanza dell'adattatore BLE (ioBroker.ble2) che riceve gli annunci Bluetooth dei dispositivi con bluetooth_proxy. Li decodifica (BTHome, Xiaomi, ...) e crea gli stati.",
     "hlpDeviceBuilderVersion": "Versione di ESPHome Device Builder, che fornisce la dashboard a partire da ESPHome 2026.7.0. \"Auto Detect\" installa la versione più recente compatibile con la versione di ESPHome selezionata",
     "hlpDiscoveryListeningAddress": "Rileva solo i dispositivi su questa interfaccia",
-    "hlpESPHomeDashboardVersion": "Scegli quale versione di ESPHome Dashboard deve essere utilizzata",
+    "hlpESPHomeDashboardVersion": "Versione di ESPHome della dashboard. \"Latest verified\" è la versione più recente testata con questo adattatore, \"Always last available\" la più recente, testata o meno. È possibile digitare qualsiasi altra versione",
     "hlpGetStationId": "Invia l'azione selezionata all'adattatore per il dispositivo attualmente inserito.",
     "hlpInputApiPassword": "Password API (legacy, solo ESPHome precedente alla 2026.1, utilizza la chiave di crittografia!)",
     "hlpInputDeviceIP": "Seleziona il dispositivo esistente o inserisci l'IP del nuovo dispositivo",
@@ -108,5 +108,8 @@
     "hlpPythonVersion": "Python dell'ambiente della dashboard, una versione (3.13.2) o un intervallo (3.12 = la 3.12.x più recente). Un'altra versione ricrea l'ambiente al prossimo avvio. Predefinito: 3.13.2",
     "lblESPHomeConfigDirectory": "Directory YAML",
     "hlpESPHomeConfigDirectory": "Directory dei file YAML per la dashboard e la gestione dei file YAML. Vuoto: iobroker-data/esphome.<istanza>. L'utente di ioBroker necessita dei permessi di lettura e scrittura. Non incluso nel backup ESPHome di BackItUp, eseguine il backup in autonomia",
-    "errPythonVersion": "Versione di Python non valida, ad es. 3.13.2 o 3.12"
+    "errPythonVersion": "Versione di Python non valida, ad es. 3.13.2 o 3.12",
+    "lblRefreshVersions": "Aggiorna elenco versioni",
+    "hlpRefreshVersions": "Cerca subito nuove versioni. L'adattatore lo fa da solo al massimo una volta al giorno",
+    "errRefreshVersions": "Impossibile aggiornare l'elenco delle versioni, viene ancora usato l'ultimo noto. Riprova più tardi"
 }
