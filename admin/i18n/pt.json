@@ -108,5 +108,12 @@
     "hlpPythonVersion": "Python do ambiente do painel, uma versão (3.13.2) ou um intervalo (3.12 = a 3.12.x mais recente). Outra versão recria o ambiente na próxima inicialização. Padrão: 3.13.2",
     "lblESPHomeConfigDirectory": "Diretório YAML",
     "hlpESPHomeConfigDirectory": "Diretório dos ficheiros YAML para o painel e a gestão de ficheiros YAML. Vazio: iobroker-data/esphome.<instância>. O utilizador do ioBroker precisa de acesso de leitura e escrita. Não incluído na cópia de segurança ESPHome do BackItUp, faça a cópia por conta própria",
-    "errPythonVersion": "Versão do Python inválida, p. ex. 3.13.2 ou 3.12"
+    "errPythonVersion": "Versão do Python inválida, p. ex. 3.13.2 ou 3.12",
+    "lblImportedStates": "Valores para dispositivos",
+    "txtImportedStates": "Envia valores de estados do ioBroker para dispositivos ESPHome, por exemplo, para mostrá-los num ecrã. No YAML do dispositivo, use um sensor, binary_sensor ou text_sensor com \"platform: homeassistant\" e um entity_id à sua escolha e atribua aqui esse ID de entidade a um estado do ioBroker. O Home Assistant não é necessário. Não atribua IDs de entidade que também sejam fornecidos por um Home Assistant ligado ao mesmo dispositivo.",
+    "lblImportedEntityId": "ID da entidade (entity_id no YAML)",
+    "hlpImportedEntityId": "Como no YAML: letras minúsculas, dígitos e _ com exatamente um ponto, por exemplo, sensor.outside_temperature",
+    "lblImportedAttribute": "Atributo (opcional)",
+    "hlpImportedAttribute": "Apenas se o YAML contiver \"attribute\" para este sensor",
+    "lblImportedStateId": "Estado do ioBroker"
 }

@@ -25,6 +25,7 @@ interface ConnectionAdapter {
     initConnectionStates(): Promise<void>;
     updateConnectionState(): Promise<void>;
     onUnload(callback: () => void): void;
+    onStateChange(id: string, state: ioBroker.State): Promise<void>;
 }
 
 /** One entry of instanceObjects in io-package.json */
@@ -79,6 +80,7 @@ describe('adapter: info.connection and info.connectedDevices', () => {
     let recorded: Recorded[] = [];
     let destroyed = 0;
     let errors: string[] = [];
+    let warnings: string[] = [];
 
     /** Discovery socket stand-in for the adapter unload test. */
     class FakeDiscovery extends EventEmitter {
@@ -93,7 +95,9 @@ describe('adapter: info.connection and info.connectedDevices', () => {
         public log = {
             debug(): void {},
             info(): void {},
-            warn(): void {},
+            warn(message: string): void {
+                warnings.push(message);
+            },
             error(message: string): void {
                 errors.push(message);
             },
@@ -172,6 +176,7 @@ describe('adapter: info.connection and info.connectedDevices', () => {
         recorded = [];
         destroyed = 0;
         errors = [];
+        warnings = [];
         adapter = createAdapter({});
     });
 
@@ -186,6 +191,15 @@ describe('adapter: info.connection and info.connectedDevices', () => {
         adapter.errorHandler('[example]', new Error('test failure'));
         expect(errors).to.have.length(1);
         expect(errors[0]).to.include('[example]').and.to.include('test failure');
+    });
+
+    it('takes only states of its own namespace as commands, not the states imported for devices', async () => {
+        const state = { val: 1, ack: false, ts: 1, lc: 1, from: 'system.adapter.javascript.0' };
+        await adapter.onStateChange('0_userdata.0.house.outside.temperature.state', state);
+        expect(warnings).to.deep.equal([]);
+        await adapter.onStateChange('esphome.0.004B1296140C.Switch.123.state', state);
+        expect(warnings).to.have.length(1);
+        expect(warnings[0]).to.include('is not connected');
     });
 
     it('the start turns info.connection into a boolean again and sets it to true', async () => {

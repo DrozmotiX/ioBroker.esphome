@@ -34,6 +34,7 @@ Anleitungen nach Aufgaben: Geräte verbinden, das Dashboard nutzen, Geräte steu
 - [Wie zeige ich Geräte in VIS an, setze Zeiten und liste alle Geräte im Skript auf?](05.automatisieren.md#show-devices-vis-times-list)
 - [Wie verwende ich ESPHome-Datenpunkte in Aliasen, Alexa oder dem IoT-Adapter?](05.automatisieren.md#use-esphome-datapoints-aliases-alexa)
 - [Wie schicke ich Text oder Werte auf ein ESPHome-Display?](05.automatisieren.md#send-text-values-esphome-display)
+- [Wie holt sich ein ESPHome-Gerät Werte aus ioBroker, ohne Skript?](05.automatisieren.md#show-iobroker-values-homeassistant-sensor)
 - [Wie steuere ich einen Servo oder Ausgang eines ESPHome-Geräts?](05.automatisieren.md#control-servo-output-esphome-device)
 - [Wie erkenne ich Anwesenheit per Bluetooth-Beacon oder Smartwatch?](05.automatisieren.md#detect-presence-via-bluetooth-beacon)
 - [Wie nutze ich bei einer RGBW-Lampe den Weißkanal automatisch?](05.automatisieren.md#use-white-channel-rgbw-lamp)

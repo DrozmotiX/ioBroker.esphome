@@ -331,6 +331,90 @@
 			}
 		},
 
+		// Third tab, ioBroker states sent to devices that use the homeassistant platform (src/lib/stateImport.ts)
+		"_importedStates": {
+			"type": "panel",
+			"label": "lblImportedStates",
+			"items": {
+				"importedStatesHeader": {
+					"type": "header",
+					"text": "lblImportedStates",
+					"size": 1
+				},
+
+				"importedStatesText": {
+					"newLine": true,
+					"type": "staticText",
+					"text": "txtImportedStates",
+					"xs": 12,
+					"sm": 12,
+					"md": 12,
+					"lg": 12,
+					"xl": 12
+				},
+
+				"importedStatesLink": {
+					"newLine": true,
+					"type": "staticLink",
+					"label": "homeassistant sensor (esphome.io)",
+					"href": "https://esphome.io/components/sensor/homeassistant/",
+					"xs": 12,
+					"sm": 12,
+					"md": 12,
+					"lg": 12,
+					"xl": 12
+				},
+
+				// Nothing is sent to the devices while the table is empty
+				"importedStates": {
+					"newLine": true,
+					"type": "table",
+					"xs": 12,
+					"sm": 12,
+					"md": 12,
+					"lg": 12,
+					"xl": 12,
+					"showSecondAddAt": 5,
+					"items": [
+						{
+							"type": "text",
+							"attr": "entityId",
+							"width": "30%",
+							"title": "lblImportedEntityId",
+							"tooltip": "hlpImportedEntityId",
+							"placeholder": "sensor.outside_temperature",
+							"filter": false,
+							"sort": false,
+							"default": "",
+							// Same rule as ESPHome: lowercase letters, digits and "_" with exactly one dot
+							"validator": "!data.entityId || /^[a-z0-9_]+\\.[a-z0-9_]+$/.test(data.entityId.trim())",
+							"validatorErrorText": "hlpImportedEntityId"
+						},
+						{
+							"type": "text",
+							"attr": "attribute",
+							"width": "20%",
+							"title": "lblImportedAttribute",
+							"tooltip": "hlpImportedAttribute",
+							"filter": false,
+							"sort": false,
+							"default": ""
+						},
+						{
+							"type": "objectId",
+							"attr": "stateId",
+							"width": "50%",
+							"title": "lblImportedStateId",
+							"types": ["state"],
+							"filter": false,
+							"sort": false,
+							"default": ""
+						}
+					]
+				}
+			}
+		},
+
 		"ESPHomeDashboard": {
 			"type": "panel",
 			"label": "ESPHome Dashboard",
