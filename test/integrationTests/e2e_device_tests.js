@@ -238,6 +238,11 @@ const IMPORTED_NUMBER = '0_userdata.0.e2e_number';
 const IMPORTED_ALIAS = 'alias.0.e2e_temperature'; // Reads IMPORTED_NUMBER, divided by 10
 const IMPORTED_BOOLEAN = '0_userdata.0.e2e_boolean';
 const IMPORTED_TEXT = '0_userdata.0.e2e_text';
+const IMPORTED_SETPOINT = '0_userdata.0.e2e_setpoint';
+const IMPORTED_SWITCH = '0_userdata.0.e2e_switch';
+const IMPORTED_LOCKED = '0_userdata.0.e2e_locked';
+// Only written by the action iobroker.set_state, an ID that is not possible as entity ID
+const ACTION_TARGET = '0_userdata.0.E2E-Actions.Message';
 
 /**
  * Creates the ioBroker states the device imports
@@ -255,6 +260,13 @@ async function createImportedStates(harness) {
     await create(IMPORTED_ALIAS, 'number', { alias: { id: IMPORTED_NUMBER, read: 'val / 10' } });
     await create(IMPORTED_BOOLEAN, 'boolean');
     await create(IMPORTED_TEXT, 'string');
+    await create(IMPORTED_SETPOINT, 'number', { min: 5, max: 30, step: 0.5 });
+    await create(IMPORTED_SWITCH, 'boolean');
+    await create(IMPORTED_LOCKED, 'number');
+    await create(ACTION_TARGET, 'string');
+    await harness.states.setStateAsync(IMPORTED_SETPOINT, { val: 20, ack: true });
+    await harness.states.setStateAsync(IMPORTED_SWITCH, { val: true, ack: true });
+    await harness.states.setStateAsync(IMPORTED_LOCKED, { val: 12, ack: true });
     await harness.states.setStateAsync(IMPORTED_NUMBER, { val: 215, ack: true });
     await harness.states.setStateAsync(IMPORTED_BOOLEAN, { val: true, ack: true });
     await harness.states.setStateAsync(IMPORTED_TEXT, { val: 'Müll: Dienstag', ack: true });
@@ -288,6 +300,10 @@ exports.runTests = function (suite) {
                         },
                         { entityId: 'binary_sensor.e2e_imported', attribute: '', stateId: IMPORTED_BOOLEAN },
                         { entityId: 'text_sensor.e2e_imported', attribute: '', stateId: IMPORTED_TEXT },
+                        { entityId: 'number.e2e_imported', stateId: IMPORTED_SETPOINT, write: true },
+                        { entityId: 'switch.e2e_imported', stateId: IMPORTED_SWITCH, write: true },
+                        { entityId: 'number.e2e_locked', stateId: IMPORTED_LOCKED, write: false },
+                        { entityId: '', stateId: ACTION_TARGET, write: true },
                     ],
                 },
             });
@@ -626,6 +642,57 @@ exports.runTests = function (suite) {
                     const entity = await findEntity(harness, type, name);
                     await waitForAckedState(harness, `${entity}.state`, val => val === next, `to be "${next}"`);
                 }
+            });
+        });
+
+        // Commands for the entities stand in for somebody operating the device, which then changes the ioBroker state
+        describe('device changes ioBroker states (importedStates with "write")', function () {
+            this.timeout(60000);
+
+            const waitForWritten = (id, val) =>
+                waitFor(async () => {
+                    const state = await harness.states.getStateAsync(id);
+                    return state && state.val === val && state.from === `system.adapter.${NAMESPACE}` ? state : null;
+                }, `${id} to be set to ${val} by the adapter`);
+
+            it('sets a state with a number, within the range of the state', async () => {
+                const entity = await findEntity(harness, 'Number', 'E2E Imported Number');
+                await waitForAckedState(harness, `${entity}.state`, val => val === 20, 'to start at 20');
+
+                await writeCommand(harness, `${entity}.state`, 21.5);
+                expect((await waitForWritten(IMPORTED_SETPOINT, 21.5)).ack).to.equal(false);
+
+                // The device refuses it, as it got the maximum 30
+                await writeCommand(harness, `${entity}.state`, 31);
+                await delay(1000);
+                expect((await harness.states.getStateAsync(IMPORTED_SETPOINT)).val).to.equal(21.5);
+            });
+
+            it('switches a state with a switch and shows its value', async () => {
+                const entity = await findEntity(harness, 'Switch', 'E2E Imported Switch');
+                await waitForAckedState(harness, `${entity}.state`, val => val === true, 'to start true');
+
+                await writeCommand(harness, `${entity}.state`, false);
+                await waitForWritten(IMPORTED_SWITCH, false);
+                await waitForAckedState(harness, `${entity}.state`, val => val === false, 'to follow the state');
+            });
+
+            it('does not change a state that is not released and sets the number back', async () => {
+                const entity = await findEntity(harness, 'Number', 'E2E Locked Number');
+                await waitForAckedState(harness, `${entity}.state`, val => val === 12, 'to start at 12');
+
+                await writeCommand(harness, `${entity}.state`, 50);
+                await waitForAckedState(harness, `${entity}.state`, val => val === 12, 'to be set back to 12');
+                expect((await harness.states.getStateAsync(IMPORTED_LOCKED)).val).to.equal(12);
+            });
+
+            it('sets a state by its ioBroker ID with the action iobroker.set_state', async () => {
+                const button = await findEntity(harness, 'Button', 'E2E Set State');
+                await writeCommand(harness, `${button}.SET`, true);
+                await waitForWritten(ACTION_TARGET, 'from the device');
+
+                const result = await findEntity(harness, 'TextSensor', 'E2E Action Result');
+                await waitForAckedState(harness, `${result}.state`, val => val === 'success', 'to be "success"');
             });
         });
 

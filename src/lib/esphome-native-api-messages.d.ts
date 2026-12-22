@@ -59,5 +59,9 @@ declare module '@2colors/esphome-native-api/lib/utils/messages' {
         SubscribeHomeAssistantStatesRequest: PbMessageClass;
         /** Value of a Home Assistant entity: entity_id, state, attribute */
         HomeAssistantStateResponse: PbMessageClass;
+        /** Asks the device to send its actions (homeassistant.action) and events */
+        SubscribeHomeassistantServicesRequest: PbMessageClass;
+        /** Result of an action: call_id, success, error_message */
+        HomeassistantActionResponse: PbMessageClass;
     };
 }

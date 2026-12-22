@@ -35,6 +35,7 @@ Guides by task: connecting devices, using the dashboard, controlling devices, wo
 - [How do I use ESPHome datapoints in aliases, Alexa or the IoT adapter?](05.automatisieren.md#use-esphome-datapoints-aliases-alexa)
 - [How do I send text or values to an ESPHome display?](05.automatisieren.md#send-text-values-esphome-display)
 - [How does an ESPHome device get values from ioBroker without a script?](05.automatisieren.md#show-iobroker-values-homeassistant-sensor)
+- [How does an ESPHome device change an ioBroker datapoint without a script?](05.automatisieren.md#change-iobroker-datapoints-esphome-device)
 - [How do I control a servo or an output of an ESPHome device?](05.automatisieren.md#control-servo-output-esphome-device)
 - [How do I detect presence via a Bluetooth beacon or smartwatch?](05.automatisieren.md#detect-presence-via-bluetooth-beacon)
 - [How do I use the white channel of an RGBW lamp automatically?](05.automatisieren.md#use-white-channel-rgbw-lamp)

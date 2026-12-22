@@ -78,12 +78,20 @@ text_sensor:
       name: 'E2E Imported Text'
       entity_id: text_sensor.e2e_imported
       internal: false
+    # Result of the action "iobroker.set_state" of the button "E2E Set State"
+    - platform: template
+      name: 'E2E Action Result'
+      id: e2e_action_result
 
 switch:
     - platform: template
       name: 'E2E Switch'
       optimistic: true
       restore_mode: ALWAYS_OFF
+    - platform: homeassistant
+      name: 'E2E Imported Switch'
+      entity_id: switch.e2e_imported
+      internal: false
 
 number:
     - platform: template
@@ -93,6 +101,15 @@ number:
       max_value: 100
       step: 1
       initial_value: 10
+    - platform: homeassistant
+      name: 'E2E Imported Number'
+      entity_id: number.e2e_imported
+      internal: false
+    # Assigned to a state the device may not change
+    - platform: homeassistant
+      name: 'E2E Locked Number'
+      entity_id: number.e2e_locked
+      internal: false
 
 select:
     - platform: template
@@ -112,6 +129,22 @@ text:
       initial_value: 'initial'
 
 button:
+    - platform: template
+      name: 'E2E Set State'
+      on_press:
+          - homeassistant.action:
+                action: iobroker.set_state
+                data:
+                    id: 0_userdata.0.E2E-Actions.Message
+                    value: 'from the device'
+                on_success:
+                    - text_sensor.template.publish:
+                          id: e2e_action_result
+                          state: 'success'
+                on_error:
+                    - text_sensor.template.publish:
+                          id: e2e_action_result
+                          state: !lambda 'return error;'
     - platform: template
       name: 'E2E Button'
       on_press:

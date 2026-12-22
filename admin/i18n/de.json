@@ -110,10 +110,12 @@
     "hlpESPHomeConfigDirectory": "Verzeichnis der YAML-Dateien für das Dashboard und die YAML-Dateiverwaltung. Leer: iobroker-data/esphome.<Instanz>. Der ioBroker-Benutzer braucht Lese- und Schreibrechte. Nicht Teil der ESPHome-Sicherung von BackItUp, selbst sichern",
     "errPythonVersion": "Ungültige Python-Version, z. B. 3.13.2 oder 3.12",
     "lblImportedStates": "Werte für Geräte",
-    "txtImportedStates": "Sendet Werte von ioBroker-Datenpunkten an ESPHome-Geräte, z. B. zur Anzeige auf einem Display. Lege in der YAML des Geräts einen sensor, binary_sensor oder text_sensor mit \"platform: homeassistant\" und einer frei gewählten entity_id an und ordne diese Entity-ID hier einem ioBroker-Datenpunkt zu. Home Assistant wird dafür nicht benötigt. Ordne keine Entity-IDs zu, die auch ein mit demselben Gerät verbundenes Home Assistant liefert.",
+    "txtImportedStates": "Sendet Werte von ioBroker-Datenpunkten an ESPHome-Geräte, z. B. zur Anzeige auf einem Display. Lege in der YAML des Geräts einen sensor, binary_sensor, text_sensor, number oder switch mit \"platform: homeassistant\" und einer frei gewählten entity_id an und ordne diese Entity-ID hier einem ioBroker-Datenpunkt zu. Home Assistant wird dafür nicht benötigt. Ordne keine Entity-IDs zu, die auch ein mit demselben Gerät verbundenes Home Assistant liefert.",
     "lblImportedEntityId": "Entity-ID (entity_id in der YAML)",
     "hlpImportedEntityId": "Wie in der YAML: Kleinbuchstaben, Ziffern und _ mit genau einem Punkt, z. B. sensor.aussentemperatur",
     "lblImportedAttribute": "Attribut (optional)",
     "hlpImportedAttribute": "Nur, wenn in der YAML bei diesem Sensor \"attribute\" steht",
-    "lblImportedStateId": "ioBroker-Datenpunkt"
+    "lblImportedStateId": "ioBroker-Datenpunkt",
+    "lblImportedWrite": "Ändern erlaubt",
+    "hlpImportedWrite": "Das Gerät darf den Datenpunkt ändern: number und switch mit \"platform: homeassistant\" oder die Aktion iobroker.set_state. Nur für iobroker.set_state kann die Entity-ID leer bleiben"
 }

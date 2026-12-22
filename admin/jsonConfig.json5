@@ -331,7 +331,7 @@
 			}
 		},
 
-		// Third tab, ioBroker states sent to devices that use the homeassistant platform (src/lib/stateImport.ts)
+		// Third tab, ioBroker states devices use with the homeassistant platform (src/lib/stateImport.ts)
 		"_importedStates": {
 			"type": "panel",
 			"label": "lblImportedStates",
@@ -403,12 +403,23 @@
 						{
 							"type": "objectId",
 							"attr": "stateId",
-							"width": "50%",
+							"width": "40%",
 							"title": "lblImportedStateId",
 							"types": ["state"],
 							"filter": false,
 							"sort": false,
 							"default": ""
+						},
+						// Without entity ID, the row only releases the state for the action iobroker.set_state
+						{
+							"type": "checkbox",
+							"attr": "write",
+							"width": "10%",
+							"title": "lblImportedWrite",
+							"tooltip": "hlpImportedWrite",
+							"filter": false,
+							"sort": false,
+							"default": false
 						}
 					]
 				}

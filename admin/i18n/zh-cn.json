@@ -110,10 +110,12 @@
     "hlpESPHomeConfigDirectory": "仪表板和 YAML 文件管理使用的 YAML 文件目录。留空：iobroker-data/esphome.<实例>。ioBroker 用户需要读写权限。不包含在 BackItUp 的 ESPHome 备份中，请自行备份",
     "errPythonVersion": "无效的 Python 版本，例如 3.13.2 或 3.12",
     "lblImportedStates": "发送给设备的值",
-    "txtImportedStates": "将 ioBroker 状态的值发送到 ESPHome 设备，例如在显示屏上显示。在设备的 YAML 中使用带有 \"platform: homeassistant\" 和自选 entity_id 的 sensor、binary_sensor 或 text_sensor，然后在此处将该实体 ID 分配给一个 ioBroker 状态。不需要 Home Assistant。请勿分配已由连接到同一设备的 Home Assistant 提供的实体 ID。",
+    "txtImportedStates": "将 ioBroker 状态的值发送到 ESPHome 设备，例如在显示屏上显示。在设备的 YAML 中使用带有 \"platform: homeassistant\" 和自选 entity_id 的 sensor、binary_sensor、text_sensor、number 或 switch，然后在此处将该实体 ID 分配给一个 ioBroker 状态。不需要 Home Assistant。请勿分配已由连接到同一设备的 Home Assistant 提供的实体 ID。",
     "lblImportedEntityId": "实体 ID（YAML 中的 entity_id）",
     "hlpImportedEntityId": "与 YAML 中相同：小写字母、数字和 _，且只含一个点，例如 sensor.outside_temperature",
     "lblImportedAttribute": "属性（可选）",
     "hlpImportedAttribute": "仅当 YAML 中该传感器含有 \"attribute\" 时填写",
-    "lblImportedStateId": "ioBroker 状态"
+    "lblImportedStateId": "ioBroker 状态",
+    "lblImportedWrite": "允许更改",
+    "hlpImportedWrite": "设备可以更改该状态：使用 \"platform: homeassistant\" 的 number 和 switch，或操作 iobroker.set_state。仅用于 iobroker.set_state 时，实体 ID 可以留空"
 }

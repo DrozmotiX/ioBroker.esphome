@@ -110,10 +110,12 @@
     "hlpESPHomeConfigDirectory": "Katalog plików YAML dla panelu i zarządzania plikami YAML. Puste: iobroker-data/esphome.<instancja>. Użytkownik ioBroker potrzebuje uprawnień do odczytu i zapisu. Nie jest objęty kopią zapasową ESPHome w BackItUp, zabezpiecz go samodzielnie",
     "errPythonVersion": "Nieprawidłowa wersja Pythona, np. 3.13.2 lub 3.12",
     "lblImportedStates": "Wartości dla urządzeń",
-    "txtImportedStates": "Wysyła wartości stanów ioBroker do urządzeń ESPHome, np. aby pokazać je na wyświetlaczu. W pliku YAML urządzenia użyj sensor, binary_sensor lub text_sensor z \"platform: homeassistant\" i dowolnie wybranym entity_id, a następnie przypisz tutaj ten identyfikator encji do stanu ioBroker. Home Assistant nie jest potrzebny. Nie przypisuj identyfikatorów encji, które dostarcza także Home Assistant połączony z tym samym urządzeniem.",
+    "txtImportedStates": "Wysyła wartości stanów ioBroker do urządzeń ESPHome, np. aby pokazać je na wyświetlaczu. W pliku YAML urządzenia użyj sensor, binary_sensor, text_sensor, number lub switch z \"platform: homeassistant\" i dowolnie wybranym entity_id, a następnie przypisz tutaj ten identyfikator encji do stanu ioBroker. Home Assistant nie jest potrzebny. Nie przypisuj identyfikatorów encji, które dostarcza także Home Assistant połączony z tym samym urządzeniem.",
     "lblImportedEntityId": "Identyfikator encji (entity_id w YAML)",
     "hlpImportedEntityId": "Tak jak w YAML: małe litery, cyfry i _ z dokładnie jedną kropką, np. sensor.outside_temperature",
     "lblImportedAttribute": "Atrybut (opcjonalnie)",
     "hlpImportedAttribute": "Tylko jeśli YAML zawiera \"attribute\" dla tego czujnika",
-    "lblImportedStateId": "Stan ioBroker"
+    "lblImportedStateId": "Stan ioBroker",
+    "lblImportedWrite": "Zmiana dozwolona",
+    "hlpImportedWrite": "Urządzenie może zmieniać stan: number i switch z \"platform: homeassistant\" lub akcja iobroker.set_state. Tylko dla iobroker.set_state identyfikator encji może pozostać pusty"
 }

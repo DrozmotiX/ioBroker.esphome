@@ -110,10 +110,12 @@
     "hlpESPHomeConfigDirectory": "Directorio de los archivos YAML para el panel y la gestión de archivos YAML. Vacío: iobroker-data/esphome.<instancia>. El usuario de ioBroker necesita permisos de lectura y escritura. No se incluye en la copia de seguridad de ESPHome de BackItUp, haga usted mismo la copia",
     "errPythonVersion": "Versión de Python no válida, p. ej. 3.13.2 o 3.12",
     "lblImportedStates": "Valores para dispositivos",
-    "txtImportedStates": "Envía valores de estados de ioBroker a dispositivos ESPHome, p. ej. para mostrarlos en una pantalla. En el YAML del dispositivo, usa un sensor, binary_sensor o text_sensor con \"platform: homeassistant\" y un entity_id a tu elección, y asigna aquí ese ID de entidad a un estado de ioBroker. No se necesita Home Assistant. No asignes ID de entidad que también proporcione un Home Assistant conectado al mismo dispositivo.",
+    "txtImportedStates": "Envía valores de estados de ioBroker a dispositivos ESPHome, p. ej. para mostrarlos en una pantalla. En el YAML del dispositivo, usa un sensor, binary_sensor, text_sensor, number o switch con \"platform: homeassistant\" y un entity_id a tu elección, y asigna aquí ese ID de entidad a un estado de ioBroker. No se necesita Home Assistant. No asignes ID de entidad que también proporcione un Home Assistant conectado al mismo dispositivo.",
     "lblImportedEntityId": "ID de entidad (entity_id en el YAML)",
     "hlpImportedEntityId": "Como en el YAML: minúsculas, dígitos y _ con exactamente un punto, p. ej. sensor.outside_temperature",
     "lblImportedAttribute": "Atributo (opcional)",
     "hlpImportedAttribute": "Solo si el YAML contiene \"attribute\" para este sensor",
-    "lblImportedStateId": "Estado de ioBroker"
+    "lblImportedStateId": "Estado de ioBroker",
+    "lblImportedWrite": "Cambio permitido",
+    "hlpImportedWrite": "El dispositivo puede cambiar el estado: number y switch con \"platform: homeassistant\" o la acción iobroker.set_state. Solo para iobroker.set_state, el ID de entidad puede quedar vacío"
 }

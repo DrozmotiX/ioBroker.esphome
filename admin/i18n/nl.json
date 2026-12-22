@@ -110,10 +110,12 @@
     "hlpESPHomeConfigDirectory": "Map met de YAML-bestanden voor het dashboard en het YAML-bestandsbeheer. Leeg: iobroker-data/esphome.<instantie>. De ioBroker-gebruiker heeft lees- en schrijfrechten nodig. Niet opgenomen in de ESPHome-back-up van BackItUp, maak zelf een back-up",
     "errPythonVersion": "Ongeldige Python-versie, bijv. 3.13.2 of 3.12",
     "lblImportedStates": "Waarden voor apparaten",
-    "txtImportedStates": "Stuurt waarden van ioBroker-datapunten naar ESPHome-apparaten, bijv. om ze op een display te tonen. Gebruik in de YAML van het apparaat een sensor, binary_sensor of text_sensor met \"platform: homeassistant\" en een zelfgekozen entity_id en wijs die entiteits-ID hier toe aan een ioBroker-datapunt. Home Assistant is niet nodig. Wijs geen entiteits-ID's toe die ook door een met hetzelfde apparaat verbonden Home Assistant worden geleverd.",
+    "txtImportedStates": "Stuurt waarden van ioBroker-datapunten naar ESPHome-apparaten, bijv. om ze op een display te tonen. Gebruik in de YAML van het apparaat een sensor, binary_sensor, text_sensor, number of switch met \"platform: homeassistant\" en een zelfgekozen entity_id en wijs die entiteits-ID hier toe aan een ioBroker-datapunt. Home Assistant is niet nodig. Wijs geen entiteits-ID's toe die ook door een met hetzelfde apparaat verbonden Home Assistant worden geleverd.",
     "lblImportedEntityId": "Entiteits-ID (entity_id in de YAML)",
     "hlpImportedEntityId": "Zoals in de YAML: kleine letters, cijfers en _ met precies één punt, bijv. sensor.outside_temperature",
     "lblImportedAttribute": "Attribuut (optioneel)",
     "hlpImportedAttribute": "Alleen als de YAML \"attribute\" bevat voor deze sensor",
-    "lblImportedStateId": "ioBroker-datapunt"
+    "lblImportedStateId": "ioBroker-datapunt",
+    "lblImportedWrite": "Wijzigen toegestaan",
+    "hlpImportedWrite": "Het apparaat mag het datapunt wijzigen: number en switch met \"platform: homeassistant\" of de actie iobroker.set_state. Alleen voor iobroker.set_state kan de entiteits-ID leeg blijven"
 }
