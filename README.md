@@ -167,6 +167,8 @@ The user documentation answers the questions asked in the forum and in the issue
 - [English documentation](docs/en/README.md)
 - [Deutsche Dokumentation](docs/de/README.md)
 
+For developers and maintainers: [How the version catalog and "Latest verified" work](docs/en/05.hintergrund/03.versionskatalog.md) ([Deutsch](docs/de/05.hintergrund/03.versionskatalog.md))
+
 ## Prerequisites
 
     * Node.js >= 22.19.0
@@ -209,6 +211,7 @@ This adapter can optionally integrate the ESPHome Dashboard into ioBroker's admi
 
 - Enable "Native Integration of ESPHome Dashboard" in adapter settings
 - Uses integrated Python environment (no external setup required)
+- Installs the ESPHome version "Latest verified" by default, the newest one that passed the automatic tests with this adapter. "Always last available" installs the newest stable release, a fixed version stays as it is
 - Enter the ioBroker host’s IP address or hostname in **Dashboard IP** (e.g., `192.168.1.10`). Set the dashboard port separately under **Advanced**. The default is `6052`.
 
 **Option 1b: Built-in Dashboard in Docker (beta)**
@@ -220,8 +223,8 @@ This adapter can optionally integrate the ESPHome Dashboard into ioBroker's admi
 - Requires Docker on the ioBroker host (the checkbox is only available when Docker is found), not available e.g. on Windows without Docker.
   In a multihost installation the checkbox checks Docker on the host of the admin instance showing the settings, which is not
   necessarily the host of the ESPHome instance: the log of the instance reports when Docker is missing there
-- The image tag is the selected ESPHome Dashboard version ("Always last available" uses the newest ESPHome release, which can be a beta).
-  Only when no version is known at all (no release list from GitHub, nothing cached), the `stable` image is used and pulled again on every start.
+- The image tag is the selected ESPHome Dashboard version ("Latest verified" uses the version tested with this adapter, "Always last available" the newest stable one with an image).
+  Only when "Always last available" is selected and no version is known at all, the `stable` image is used and pulled again on every start.
   The Pillow and ESPHome Device Builder versions are not used, the image brings its own
 - The container uses the host network (needed for the online status of the devices) and the port configured in the advanced settings.
   Docker Desktop (Windows, macOS) does not support the host network by default, use a Linux host or the dashboard without Docker there
@@ -585,6 +588,9 @@ If you like my work, please consider a personal donation
 - (@DutchmanNL) **FIXED**: When the ESPHome Dashboard cannot create its configuration directory, the error is logged with its cause and, for a permission error, the hint to run `iobroker fix` (#585)
 - (@DutchmanNL) **FIXED**: The reconnect interval has one default of 30 seconds: the admin field, its help text and an empty field now match what new installations get (#579)
 - (@DutchmanNL) **DOCS**: The user documentation (English and German) is linked from the README and the adapter information, and the log and dashboard pages describe the fixes above
+- (@SimonFischer04) **NEW**: ESPHome Dashboard version "Latest verified", the newest ESPHome version that passed the automatic tests with this adapter. It is the default of new installations. Fixed versions and a deliberately selected "Always last available" stay as they are
+- (@SimonFischer04) **CHANGED**: "Always last available" installs the newest stable ESPHome version and no longer a beta
+- (@SimonFischer04) **ENHANCED**: The versions of ESPHome, Pillow, ESPHome Device Builder and the Docker image come from a version catalog on GitHub Pages instead of the GitHub API and PyPI. The lists are complete, are checked at most once a day ("Update version list" does it right away) and also work without internet access. A fixed version needs no request at all
 
 ### 2.0.0-beta.3 (2026-12-03)
 

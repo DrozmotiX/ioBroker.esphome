@@ -16,6 +16,8 @@ Single-file adapter (`src/main.ts`, ~2700 lines) extending `@iobroker/adapter-co
 | `src/lib/dashboardApi.ts`          | Dashboard API helpers                                                              |
 | `src/lib/dashboard.ts`             | ESPHome Dashboard: versions, config migration, process start / stop                |
 | `src/lib/dashboardRequirements.ts` | Python requirements of the dashboard (ESPHome, Pillow, ESPHome Device Builder)     |
+| `src/lib/versionCatalog.ts`        | Version catalog: format, validation, sorting, "Latest verified" / "Always last..." |
+| `src/lib/versionManager.ts`        | Loads the version catalog from GitHub Pages: cache, ETag, shipped fallback         |
 | `src/lib/deviceManagement.ts`      | ioBroker device manager (`@iobroker/dm-utils`): list / add / edit / delete devices |
 | `src/lib/discoveryOptions.ts`      | Options of the MDNS discovery for the listening address (IPv4 or IPv6 interface)   |
 | `src/lib/bleForwarder.ts`          | Forwards the BLE advertisements of Bluetooth proxies to ioBroker.ble2              |
@@ -92,14 +94,14 @@ npm run test:integration                      # starts the adapter in a test ioB
 
 > `npm run lint` locally does NOT enforce `--max-warnings 0` but CI does — always run the eslint command above directly.
 
-Unit tests live next to the code they test as `src/**/*.test.ts` (e.g. `src/lib/dashboardApi.test.ts`) and run via `npm run test:unit`. The integration test suite lives in `test/integrationTests/` (index, dashboard_tests, docker_dashboard_tests, version_fetch_tests, version_migration_tests, e2e_device_tests, known_device_tests, settings_cleanup_tests, ble_forwarding_tests, ble_gatt_tests) and is imported by `test/integration.js`.
+Unit tests live next to the code they test as `src/**/*.test.ts` (e.g. `src/lib/dashboardApi.test.ts`), those of the catalog generator as `scripts/*.test.ts`, and run via `npm run test:unit`. The integration test suite lives in `test/integrationTests/` (index, dashboard_tests, docker_dashboard_tests, version_catalog_tests, version_migration_tests, e2e_device_tests, known_device_tests, settings_cleanup_tests, ble_forwarding_tests, ble_gatt_tests) and is imported by `test/integration.js`.
 
 ### End-to-end test with a real ESPHome device
 
 `test/e2e/esphome-device.yaml` is compiled with the ESPHome **host** platform into a native executable (real firmware, real encrypted native API on `127.0.0.1:6053`, no hardware). `test/integrationTests/e2e_device_tests.js` starts it, adds it with the "Add device" dialog of the device manager (`dm:` messages) and checks every entity type in both directions plus reconnect. A second suite starts from a device object as version 1.0.0 wrote it (encrypted key) and checks the upgrade. A harness cannot start the adapter again after `stopAdapter()` (`startAdapterAndWait` then hangs), so a scenario that needs a restart gets its own `suite`. It is skipped unless `ESPHOME_E2E_DEVICE_BINARY` is set:
 
 ```bash
-pip install -r test/e2e/requirements.txt          # pinned ESPHome version
+pip install -r requirements.txt                   # pinned ESPHome version ("Latest verified")
 esphome compile test/e2e/esphome-device.yaml
 npm run build
 ESPHOME_E2E_DEVICE_BINARY=test/e2e/.esphome/build/iobroker-e2e/.pioenvs/iobroker-e2e/program \
@@ -241,7 +243,7 @@ repository (`SimonFischer04/ioBroker.ble2`), part C is this adapter.
 
 ## GITHUB_TOKEN Usage
 
-The adapter itself calls `https://api.github.com/repos/esphome/esphome/releases` at startup when the Dashboard is enabled. Set `GITHUB_TOKEN` in the environment (or CI `env:`) to avoid 60 req/h rate limits — both in CI jobs and locally when running integration tests.
+The adapter itself does not call the GitHub API, but autopy can while it downloads Python. Set `GITHUB_TOKEN` in the environment (or CI `env:`) to avoid 60 req/h rate limits — both in CI jobs and locally when running integration tests.
 
 ## ESPHome Dashboard Specifics
 
@@ -258,8 +260,14 @@ The adapter itself calls `https://api.github.com/repos/esphome/esphome/releases`
   recreates an environment with a non-matching Python. autopy 1.3.1 reads the `SHA256SUMS` file newer
   python-build-standalone releases ship instead of one `.sha256` per asset (needed for newer Python versions).
 - Pillow is not installed separately by default ("Auto Detect"): ESPHome pins the version it needs since 2024.12,
-  any other version makes pip fail. Pillow / Device Builder versions for the dropDowns are fetched from PyPI and
-  cached in `_ESPHomeDashboard.pillowVersionCache` / `deviceBuilderVersionCache`.
+  any other version makes pip fail. Pillow / Device Builder versions for the dropDowns come
+  from the version catalog.
+- Versions: `VersionManager` loads the catalog `https://drozmotix.github.io/ioBroker.esphome/versions.json` (cache in
+  `_ESPHomeDashboard.versionCatalog` for 24 h, then ETag request, older cache, `build/data/versions.json`). Never add
+  version lookups at GitHub, PyPI or a registry to the adapter, extend the generator `scripts/versionCatalog.ts` instead.
+  The setting is a fixed version (no request), `Latest verified` (default) or `Always last available`; both are resolved
+  in `start()` and passed as a fixed version to pip / as image tag. `Latest verified` never falls back to another version.
+  Architecture and maintenance: `docs/en/05.hintergrund/03.versionskatalog.md` (keep it and the German page up to date).
 - `info.connection` is a boolean (`indicator.connected`, as up to 1.0.1): `true` while the adapter runs, `false`
   on unload (`initConnectionStates()` / `onUnload()` in `src/main.ts`). Programs reading it as the online state of
   the adapter only accept `true`, never put a device list there. Whether a device is connected is
@@ -340,7 +348,14 @@ delete that directory, otherwise the cleanup restarts the adapter in every suite
   daemon of the runner (image pulled, dashboard reachable on the host port, stopped with the instance, leftover container
   removed). Skipped by default, locally: `ESPHOME_RUN_DOCKER_TESTS=true npm run test:integration -- --grep "Docker"`.
 - `.github/workflows/e2e.yml` runs the end-to-end device test for PRs and pushes to main/v2 with the pinned ESPHome
-  version (`test/e2e/requirements.txt`). Dependabot bumps that version, so new ESPHome releases are tested in its PRs.
+  version (`requirements.txt`).
+- **`requirements.txt` is the verified ESPHome version ("Latest verified")**: merging a change of it to `main` releases that
+  version to all users. The native, Docker and E2E jobs test exactly this version and check that it is the one running.
+  Dependabot raises it (daily, 7 days cooldown); `automerge-dependabot.yml` merges once `dashboard-integration (native)`,
+  `dashboard-integration (docker)` and `e2e` are `success` (rules in `.github/auto-merge-esphome.yml`) and then starts
+  `version-catalog.yml`. When renaming one of these jobs, adjust that workflow and the ruleset of `main`.
+- `.github/workflows/version-catalog.yml` generates the version catalog (every 6 h, on changes of `requirements.txt`, manual)
+  and publishes it on GitHub Pages when versions changed.
 - Releases via `@alcalzone/release-script`; changelog placeholder: `## **WORK IN PROGRESS**`.
 
 ## Releasing
@@ -376,5 +391,7 @@ refs/tags/vX.Y.Z`), which re-triggers the build. Only safe while nothing was pub
   (`npx translate-adapter translate`); the plugin keeps an entry that already exists for the new
   version and never calls the translator. Do not use a `NEXT` key: since `@iobroker/testing` 6 the
   package tests validate `io-package.json` against the schema, which rejects `NEXT`, so CI fails.
+- `npm run catalog -- snapshot` runs before the release commit (`.releaseconfig.json`) and refreshes the version lists shipped
+  with the adapter (`src/data/versions.json`). It never fails; `latestVerified` is taken from `requirements.txt` at build time.
 - `release-script` needs an interactive TTY for its prompts, and its `cleanup` stage deletes the
   tracked `.commitmessage` file - restore it with `git checkout -- .commitmessage` afterwards.
