@@ -439,7 +439,13 @@ exports.runTests = function (suite) {
                     return state?.ack && state.val === 'hello ioBroker' && state.ts > afterStartup;
                 }, 'a periodic report from the TextSensor');
                 await writeCommand(harness, id, 'local text');
-                await waitForAckedState(harness, id, val => val === 'local text', 'to acknowledge the local write', 5000);
+                await waitForAckedState(
+                    harness,
+                    id,
+                    val => val === 'local text',
+                    'to acknowledge the local write',
+                    5000,
+                );
             });
 
             it('sets a Text', async () => {
@@ -548,6 +554,53 @@ exports.runTests = function (suite) {
                 await writeCommand(harness, `${entity}.position`, 0);
                 await waitForAckedState(harness, `${entity}.position`, val => val === 0, 'to be confirmed 0');
             });
+
+            for (const { type, name, initial, value } of [
+                { type: 'Date', name: 'E2E Date', initial: '2026-01-31', value: '2026-12-24' },
+                { type: 'Time', name: 'E2E Time', initial: '06:30:00', value: '07:15:00' },
+                // The first value depends on the time zone of the computer running the device
+                { type: 'DateTime', name: 'E2E Date Time', value: Date.UTC(2026, 11, 24, 18, 30, 15) },
+            ]) {
+                it(`sets a ${type}`, async () => {
+                    const id = `${await findEntity(harness, type, name)}.state`;
+                    await waitForAckedState(
+                        harness,
+                        id,
+                        val => (initial ? val === initial : typeof val === 'number'),
+                        `to start at ${initial ?? 'a timestamp'}`,
+                    );
+                    await writeCommand(harness, id, value);
+                    await waitForAckedState(harness, id, val => val === value, `to be confirmed ${value}`);
+                });
+            }
+
+            it('moves a Valve', async () => {
+                const entity = await findEntity(harness, 'Valve', 'E2E Valve');
+                await writeCommand(harness, `${entity}.position`, 50);
+                await waitForAckedState(harness, `${entity}.position`, val => val === 50, 'to be confirmed 50');
+
+                await writeCommand(harness, `${entity}.open`, true);
+                await waitForAckedState(harness, `${entity}.position`, val => val === 100, 'to be open');
+                await waitForAckedState(harness, `${entity}.open`, val => val === false, 'to be reset');
+
+                await writeCommand(harness, `${entity}.close`, true);
+                await waitForAckedState(harness, `${entity}.position`, val => val === 0, 'to be closed');
+                expect(await harness.objects.getObjectAsync(`${entity}.stop`), 'stop button').to.be.ok;
+            });
+
+            it('reports every Event, also the same type again', async () => {
+                const id = `${await findEntity(harness, 'Event', 'E2E Event')}.eventType`;
+                const button = await findEntity(harness, 'Button', 'E2E Event Button');
+
+                await writeCommand(harness, `${button}.SET`, true);
+                const first = await waitForAckedState(harness, id, val => val === 'single', 'to be "single"');
+                await delay(50);
+                await writeCommand(harness, `${button}.SET`, true);
+                await waitFor(async () => {
+                    const state = await harness.states.getStateAsync(id);
+                    return state.ts > first.ts;
+                }, 'the second event');
+            });
         });
 
         describe('connection handling', function () {
@@ -581,7 +634,12 @@ exports.runTests = function (suite) {
                 const restartedAt = Date.now();
                 await device.start();
                 await waitForAckedState(harness, ONLINE_STATE, val => val === true, 'to be true again', 60000);
-                await waitForAckedState(harness, UNREACHABLE_STATE, val => val === false, 'to be false after reconnect');
+                await waitForAckedState(
+                    harness,
+                    UNREACHABLE_STATE,
+                    val => val === false,
+                    'to be false after reconnect',
+                );
                 await waitForAckedState(
                     harness,
                     CONNECTED_DEVICES_STATE,

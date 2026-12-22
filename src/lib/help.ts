@@ -50,6 +50,10 @@ Writable states (write with ack false)
   to stop movement. Lock.command takes 0 to unlock, 1 to lock or 2 to open. Read Lock.state for feedback.
 - Climate exposes controls such as mode and targetTemperature. Temperatures are in °C. Use the modes supported by
   the firmware and read currentTemperature for the measured temperature. Write true to Button.SET to press a button.
+- Date.state takes YYYY-MM-DD, Time.state takes HH:MM:SS and DateTime.state a timestamp in milliseconds.
+- Valve.position uses 0–100% and is only writable when the valve supports positions. Write true to Valve.open,
+  Valve.close or Valve.stop. Event.eventType is read-only and updated with every event, also with the same type.
+- Write true to Update.check to look for an update. Update.install flashes new firmware, ask before using it.
 - ${namespace}.info.deviceCleanup deletes offline device objects and their states, including devices that are only
   temporarily offline. ${namespace}.info.clearAutopyCache resets the dashboard's local Python environment.
 

@@ -32,6 +32,7 @@ All settings, created states, commands and log messages to look up.
 - [How do I change an ESPHome Select (dropdown)?](05.zahlen-auswahl-tasten-sensoren.md#change-esphome-select-dropdown)
 - [How do I trigger a button, restart or script of a device?](05.zahlen-auswahl-tasten-sensoren.md#trigger-button-restart-script-device)
 - [Why does my binary sensor show no value or only a folder?](05.zahlen-auswahl-tasten-sensoren.md#binary-sensor-show-no-value)
+- [Which datapoints do date, time, valve, event and update have?](05.zahlen-auswahl-tasten-sensoren.md#date-time-valve-event-update)
 - [How do I use the camera of an ESP32-CAM in ioBroker?](05.zahlen-auswahl-tasten-sensoren.md#use-camera-esp32-cam)
 
 ## [What do the messages in the adapter log mean?](06.log-meldungen.md)

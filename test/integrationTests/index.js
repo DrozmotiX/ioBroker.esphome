@@ -4,6 +4,7 @@ const camera_tests = require('./camera_tests');
 const dashboard_tests = require('./dashboard_tests');
 const docker_dashboard_tests = require('./docker_dashboard_tests');
 const e2e_device_tests = require('./e2e_device_tests');
+const extra_entities_tests = require('./extra_entities_tests');
 const known_device_tests = require('./known_device_tests');
 const settings_cleanup_tests = require('./settings_cleanup_tests');
 const version_fetch_tests = require('./version_fetch_tests');
@@ -67,4 +68,7 @@ exports.runTests = function (suite) {
 
     // Runs always: the same fake device, announcing a camera
     camera_tests.runTests(suite);
+
+    // Runs always: the same fake device, announcing date, time, valve, event and update entities
+    extra_entities_tests.runTests(suite);
 };
