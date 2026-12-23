@@ -41,13 +41,13 @@ jobs:
                   type-checking: true
                   lint: true
 
-    # Runs adapter tests on all supported node versions and OSes
+    # Runs adapter tests on all supported node versions, on Ubuntu and Windows
     adapter-tests:
         needs: [check-and-lint]
         if: contains(github.event.head_commit.message, '[skip ci]') == false
 
         runs-on: ${{ matrix.os }}
-        # Windows legs take 15-27 minutes, well above the 4-7 minutes of the other OSes
+        # Windows legs take 15-27 minutes, well above the 4-7 minutes on Ubuntu
         timeout-minutes: 45
         strategy:
             # Do not cancel the remaining matrix legs when one of them fails,
@@ -57,7 +57,8 @@ jobs:
                 node-version: [22.x, 24.x, 26.x]
                 # Windows is required by the repo checker (E3027) unless package.json "os" excludes it.
                 # The adapter works on Windows, so it stays tested there rather than excluded.
-                os: [ubuntu-latest, windows-latest, macos-latest]
+                # macOS is left out: its GitHub runners do not start reliably and blocked pull requests and releases.
+                os: [ubuntu-latest, windows-latest]
 
         env:
             GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
