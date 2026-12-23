@@ -37,6 +37,7 @@ import ClientDetails from './lib/helpers';
 import { getAdapterHelp } from './lib/help';
 import OfflineNotifications from './lib/offlineNotifications';
 import stateAttr from './lib/stateAttr'; // Load attribute library
+import { StateImport } from './lib/stateImport';
 import YamlFileManager from './lib/yamlFileManager';
 
 /** State of an entity as received from the device, the fields depend on the entity type */
@@ -119,6 +120,8 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
     declare private bleForwarder: BleForwarder;
     /** Connections to BLE devices through Bluetooth proxies for ioBroker.ble, see src/lib/bleGattBridge.ts */
     declare private bleGattBridge: BleGattBridge;
+    /** Sends values of ioBroker states to devices that ask for them, see src/lib/stateImport.ts */
+    declare private stateImport: StateImport;
     /** Last value written to info.connectedDevices, see updateConnectionState() */
     declare private connectedDevicesList: string | undefined;
 
@@ -148,6 +151,7 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
         // Disabled until the settings are known, see onReady()
         this.bleForwarder = new BleForwarder(this, null);
         this.bleGattBridge = new BleGattBridge(this, this.bleForwarder);
+        this.stateImport = new StateImport(this, []);
     }
 
     /**
@@ -164,6 +168,9 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
         if (this.bleForwarder.enabled) {
             this.log.info(`BLE advertisements of Bluetooth proxies are forwarded to ${this.bleForwarder.target}`);
         }
+
+        // Values of ioBroker states for the devices, has to exist before the first device connects as well
+        this.stateImport = new StateImport(this, this.config.importedStates);
 
         await this.initConnectionStates();
         try {
@@ -427,6 +434,9 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
             // Listen for the BLE advertisements a Bluetooth proxy receives (if they are forwarded)
             this.bleForwarder.attach(host, clientDetails[host].client);
 
+            // Listen for the ioBroker values the device wants to have (if some are assigned)
+            this.stateImport.attach(host, clientDetails[host].client);
+
             // Connection listener
             clientDetails[host].client.on('connected', async () => {
                 try {
@@ -452,6 +462,7 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                 try {
                     this.bleForwarder.disconnected(host);
                     this.bleGattBridge.disconnected(host);
+                    this.stateImport.disconnected(host);
                     if (clientDetails[host].deviceName != null) {
                         delete this.deviceStateRelation[clientDetails[host].deviceName];
                         delete clientDetails[host].deviceInfo;
@@ -503,6 +514,9 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                 // A Bluetooth proxy is asked for its advertisements with every new connection
                 this.bleForwarder.initialized(host, clientDetails[host].deviceInfo);
                 this.bleGattBridge.initialized(host, clientDetails[host].deviceInfo);
+
+                // Ask the device which ioBroker values it wants, also with every new connection
+                this.stateImport.initialized(host);
 
                 // Start timer to clean up unneeded objects
                 if (resetTimers[host]) {
@@ -1763,6 +1777,7 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
         // Clean memory data
         delete clientDetails[ip];
         this.bleForwarder.detach(ip);
+        this.stateImport.detach(ip);
         await this.updateConnectionState();
 
         return { result: 'OK - Device successfully removed' };
@@ -1802,6 +1817,11 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
         // The state alive of ioBroker.ble, see src/lib/bleGattBridge.ts
         if (this.bleGattBridge.handleStateChange(id, state)) {
             return;
+        }
+        // May be a state of this adapter too (value of one device for another), so it is still handled below
+        this.stateImport.handleStateChange(id, state);
+        if (!id.startsWith(`${this.namespace}.`)) {
+            return; // Only subscribed for the import, not a command for a device
         }
         try {
             if (state && state.ack === false) {

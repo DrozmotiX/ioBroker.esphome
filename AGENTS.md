@@ -20,6 +20,7 @@ Single-file adapter (`src/main.ts`, ~2700 lines) extending `@iobroker/adapter-co
 | `src/lib/discoveryOptions.ts`      | Options of the MDNS discovery for the listening address (IPv4 or IPv6 interface)   |
 | `src/lib/bleForwarder.ts`          | Forwards the BLE advertisements of Bluetooth proxies to ioBroker.ble2              |
 | `src/lib/bleGattBridge.ts`         | Connections to BLE devices through Bluetooth proxies for ioBroker.ble2 (`gatt:*`)  |
+| `src/lib/stateImport.ts`           | ioBroker states for devices with the `homeassistant` platform, both directions     |
 
 **Two optional subsystems run in-process alongside device connections:**
 
@@ -238,6 +239,32 @@ repository (`SimonFischer04/ioBroker.ble2`), part C is this adapter.
   `test/integrationTests/ble_gatt_tests.js` plays the BLE adapter against `fakeBluetoothProxy.js`, which answers the GATT
   requests (one pvvx-like service 0x1f10 / characteristic 0x1f1f, 3 slots). Its services response is encoded by hand:
   google-protobuf 4 cannot read the packed UUID list `setUuidList()` would write.
+
+## ioBroker states for devices (`StateImport`)
+
+`StateImport` (`src/lib/stateImport.ts`) answers devices that use the `homeassistant` platform (`sensor`,
+`binary_sensor`, `text_sensor`, `number`, `switch`) with values of ioBroker states and executes their actions. The setting `importedStates` (tab "Values for devices")
+maps entity ID + attribute to a state ID, as ESPHome only accepts entity IDs like `sensor.outside`.
+
+- Without mappings nothing is requested: Home Assistant may be connected to the same device and both would send values.
+- `initialized()` sends `SubscribeHomeAssistantStatesRequest` with every connection, the device answers with one
+  `SubscribeHomeAssistantStateResponse` per entity ID. `SubscribeHomeassistantServicesRequest` makes it send its actions
+  as `HomeassistantActionRequest`. The library has no methods for these messages, they are sent with
+  `connection.sendMessage(new pb.…)`.
+- Booleans are sent as `on` / `off` (ESPHome does not parse `true` / `false`), a missing value as `unknown`, an unchanged
+  value not again. States with `ack: false` are sent too: `0_userdata.0` states are usually never confirmed.
+- `onStateChange()` returns for IDs outside the own namespace after `StateImport.handleStateChange()`, they are not commands.
+- A `number` asks for the attributes `min`, `max` and `step` once and refuses every value but 0 until it has them. They
+  come from `common` of the state, else the defaults 0 / 100 / 1.
+- Actions: `number.set_value` (`input_number.set_value` for `input_number.*` entity IDs), `homeassistant.turn_on` /
+  `turn_off` and the own `iobroker.set_state` (`id`, `value`). A device may only change states with `write` in the
+  setting; a row without entity ID only releases the state for `iobroker.set_state`. Never write a state without that check.
+- Actions for unassigned entity IDs, other actions and events are ignored **without an answer**: ESPHome sends them to all
+  clients, and an error from here would arrive before the result of a Home Assistant connected to the same device.
+- After a failed action the last value is sent again, as a `number` shows its new value before anybody confirmed it.
+- Not implemented: the `text`, `select`, `button` and `light` of the platform (newer ESPHome versions), events.
+- Tests: `src/lib/stateImport.test.ts`, and the "E2E Imported …" sensors in `test/e2e/esphome-device.yaml`. These have
+  `internal: false`, so the device reports the value it received back to the adapter.
 
 ## GITHUB_TOKEN Usage
 

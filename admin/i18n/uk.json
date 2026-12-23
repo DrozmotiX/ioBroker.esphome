@@ -108,5 +108,14 @@
     "hlpPythonVersion": "Python середовища панелі, версія (3.13.2) або діапазон (3.12 = найновіша 3.12.x). Інша версія заново створює середовище під час наступного запуску. За замовчуванням: 3.13.2",
     "lblESPHomeConfigDirectory": "Каталог YAML",
     "hlpESPHomeConfigDirectory": "Каталог YAML-файлів для панелі та керування YAML-файлами. Порожньо: iobroker-data/esphome.<екземпляр>. Користувачу ioBroker потрібні права на читання й запис. Не входить до резервної копії ESPHome у BackItUp, зберігайте його самостійно",
-    "errPythonVersion": "Недійсна версія Python, наприклад 3.13.2 або 3.12"
+    "errPythonVersion": "Недійсна версія Python, наприклад 3.13.2 або 3.12",
+    "lblImportedStates": "Значення для пристроїв",
+    "txtImportedStates": "Надсилає значення станів ioBroker на пристрої ESPHome, наприклад для показу на дисплеї. У YAML пристрою використовуйте sensor, binary_sensor, text_sensor, number або switch з \"platform: homeassistant\" і довільним entity_id, а потім призначте тут цьому ID сутності стан ioBroker. Home Assistant не потрібен. Не призначайте ID сутностей, які також надає Home Assistant, підключений до того самого пристрою.",
+    "lblImportedEntityId": "ID сутності (entity_id у YAML)",
+    "hlpImportedEntityId": "Як у YAML: малі латинські літери, цифри та _ рівно з однією крапкою, наприклад sensor.outside_temperature",
+    "lblImportedAttribute": "Атрибут (необов'язково)",
+    "hlpImportedAttribute": "Лише якщо в YAML для цього датчика вказано \"attribute\"",
+    "lblImportedStateId": "Стан ioBroker",
+    "lblImportedWrite": "Зміна дозволена",
+    "hlpImportedWrite": "Пристрій може змінювати стан: number і switch з \"platform: homeassistant\" або дія iobroker.set_state. Лише для iobroker.set_state ID сутності можна залишити порожнім"
 }

@@ -55,5 +55,13 @@ declare module '@2colors/esphome-native-api/lib/utils/messages' {
         BluetoothGATTWriteDescriptorRequest: PbMessageClass;
         /** Asks the proxy to report its free connection slots */
         SubscribeBluetoothConnectionsFreeRequest: PbMessageClass;
+        /** Asks the device which values of Home Assistant entities it wants to have */
+        SubscribeHomeAssistantStatesRequest: PbMessageClass;
+        /** Value of a Home Assistant entity: entity_id, state, attribute */
+        HomeAssistantStateResponse: PbMessageClass;
+        /** Asks the device to send its actions (homeassistant.action) and events */
+        SubscribeHomeassistantServicesRequest: PbMessageClass;
+        /** Result of an action: call_id, success, error_message */
+        HomeassistantActionResponse: PbMessageClass;
     };
 }

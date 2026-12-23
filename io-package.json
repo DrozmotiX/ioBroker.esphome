@@ -203,6 +203,7 @@
     "discoveryListeningAddress": "0.0.0.0",
     "configStates": false,
     "bleForwardInstance": "",
+    "importedStates": [],
     "ESPHomeDashboardEnabled": false,
     "ESPHomeDashboardDocker": false,
     "ESPHomeDashboardPort": 6052,

@@ -549,6 +549,51 @@ them.
 The firmware of the proxy has to be ESPHome 2023.6.0 or newer. A proxy can only serve one API client with Bluetooth:
 do not connect Home Assistant to the same device at the same time.
 
+## Values from ioBroker for devices
+
+ESPHome devices can use values of ioBroker states, e.g. to show the outside temperature on a display. They use the
+`homeassistant` platform of ESPHome for that ([sensor](https://esphome.io/components/sensor/homeassistant/),
+[binary_sensor](https://esphome.io/components/binary_sensor/homeassistant/),
+[text_sensor](https://esphome.io/components/text_sensor/homeassistant/),
+[number](https://esphome.io/components/number/homeassistant/) and
+[switch](https://esphome.io/components/switch/homeassistant/)), Home Assistant itself is not needed.
+
+1. Add the sensor to the YAML of the device, with an `entity_id` of your choice (lowercase letters, digits and `_`,
+   exactly one dot; ESPHome does not accept ioBroker IDs there):
+
+    ```yaml
+    sensor:
+        - platform: homeassistant
+          id: outside_temperature
+          entity_id: sensor.outside_temperature
+    ```
+
+2. In the settings of this adapter, open the tab **Values for devices** and assign this entity ID to an ioBroker state.
+
+The device gets the current value after every connect and then every change, including values written without ack.
+Booleans are sent as `on` / `off`, a missing value as `unknown`. Entity IDs a device asks for that are not in the table
+are written to the log. If Home Assistant is connected to the same device, do not assign entity IDs it provides as well.
+
+**Changing states from the device:** turn on **Change allowed** in the row of the state, it is off by default. The device
+can then change the state in two ways, the adapter writes it as a command (`ack: false`):
+
+- With a `number` (states of type number) or `switch` (states of type boolean) of the `homeassistant` platform. A
+  `number` takes over `min`, `max` and `step` of the state, or 0 to 100 with step 1 if the state does not define them.
+- With the action `iobroker.set_state`, e.g. when a button is pressed. It takes the ID of the ioBroker state, so the
+  entity ID of the row can stay empty:
+
+    ```yaml
+    on_press:
+        - homeassistant.action:
+              action: iobroker.set_state
+              data:
+                  id: 0_userdata.0.My-Room.Setpoint
+                  value: '21'
+    ```
+
+Every device of the instance may change the states released this way. Other actions, events and templates
+(`data_template`) are not supported.
+
 ## Tasmota / ESPEasy migration
 
 Migrating from previous Sonoff Tasmota or ESPEasy setups is very easy. You just need to have ESPHome create a binary for you and then upload that in the web interface.  
@@ -578,6 +623,8 @@ If you like my work, please consider a personal donation
 - (@SimonFischer04) **NEW**: Bluetooth proxies: the BLE advertisements devices with the `bluetooth_proxy` component receive can be forwarded to the BLE adapter (ioBroker.ble2), which decodes them (BTHome, Xiaomi, RuuviTag, ...). Select its instance under "Forward BLE advertisements to" in the main settings; nothing is forwarded by default. Beta: the setting is only shown in expert mode until the feature is tested with real hardware
 - (@SimonFischer04) **NEW**: Bluetooth proxies with `bluetooth_proxy: active: true` let the BLE adapter connect to BLE devices (read, write, notifications), e.g. to set the clock of a thermometer. Needs a BLE adapter that supports connections through gateways
 - (@SimonFischer04) **NEW**: Bluetooth proxies support the command `gatt:writeSequence` of the BLE adapter, which it uses for firmware updates of pvvx thermometers, and `gatt:writeDescriptor`, with which it switches notifications on
+- (@SimonFischer04) **NEW**: ESPHome devices can use values of ioBroker states with the `homeassistant` platform (`sensor`, `binary_sensor`, `text_sensor`, `number`, `switch`), without Home Assistant. Assign the entity IDs of the YAML to ioBroker states in the new tab "Values for devices" (#251)
+- (@SimonFischer04) **NEW**: ESPHome devices can change ioBroker states released in the tab "Values for devices", with a `number` or `switch` of the `homeassistant` platform or the action `iobroker.set_state` (#251)
 - (@SimonFischer04) **NEW**: The instances of the BLE adapter under its current name ioBroker.ble2 (`ble2.0`, ...) can be selected as target
 - **FIXED**: Light `colorTemperature` reads and writes now use ESPHome’s native mired values (#582). Update scripts and scenes that compensate for the old scaling. For example, write `370` for 370 mireds.
 - **FIXED**: ioBroker now acknowledges local TextSensor writes for existing display scripts while the device is connected (#590). Use an ESPHome `text:` entity to send a value to the device.

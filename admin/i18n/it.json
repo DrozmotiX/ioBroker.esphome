@@ -108,5 +108,14 @@
     "hlpPythonVersion": "Python dell'ambiente della dashboard, una versione (3.13.2) o un intervallo (3.12 = la 3.12.x più recente). Un'altra versione ricrea l'ambiente al prossimo avvio. Predefinito: 3.13.2",
     "lblESPHomeConfigDirectory": "Directory YAML",
     "hlpESPHomeConfigDirectory": "Directory dei file YAML per la dashboard e la gestione dei file YAML. Vuoto: iobroker-data/esphome.<istanza>. L'utente di ioBroker necessita dei permessi di lettura e scrittura. Non incluso nel backup ESPHome di BackItUp, eseguine il backup in autonomia",
-    "errPythonVersion": "Versione di Python non valida, ad es. 3.13.2 o 3.12"
+    "errPythonVersion": "Versione di Python non valida, ad es. 3.13.2 o 3.12",
+    "lblImportedStates": "Valori per i dispositivi",
+    "txtImportedStates": "Invia i valori degli stati ioBroker ai dispositivi ESPHome, ad es. per mostrarli su un display. Nello YAML del dispositivo usa un sensor, binary_sensor, text_sensor, number o switch con \"platform: homeassistant\" e un entity_id a tua scelta, poi assegna qui questo ID entità a uno stato ioBroker. Home Assistant non è necessario. Non assegnare ID entità forniti anche da un Home Assistant collegato allo stesso dispositivo.",
+    "lblImportedEntityId": "ID entità (entity_id nello YAML)",
+    "hlpImportedEntityId": "Come nello YAML: lettere minuscole, cifre e _ con esattamente un punto, ad es. sensor.outside_temperature",
+    "lblImportedAttribute": "Attributo (facoltativo)",
+    "hlpImportedAttribute": "Solo se lo YAML contiene \"attribute\" per questo sensore",
+    "lblImportedStateId": "Stato ioBroker",
+    "lblImportedWrite": "Modifica consentita",
+    "hlpImportedWrite": "Il dispositivo può modificare lo stato: number e switch con \"platform: homeassistant\" o l'azione iobroker.set_state. Solo per iobroker.set_state, l'ID entità può restare vuoto"
 }
