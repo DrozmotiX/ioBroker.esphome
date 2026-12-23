@@ -32,6 +32,7 @@ Alle Einstellungen, erzeugten States, Befehle und Log-Meldungen zum Nachschlagen
 - [Wie ändere ich einen ESPHome-Select (Auswahlliste)?](05.zahlen-auswahl-tasten-sensoren.md#change-esphome-select-dropdown)
 - [Wie löse ich einen Button, Neustart oder ein Skript eines Geräts aus?](05.zahlen-auswahl-tasten-sensoren.md#trigger-button-restart-script-device)
 - [Warum zeigt mein Binärsensor keinen Wert oder nur einen Ordner?](05.zahlen-auswahl-tasten-sensoren.md#binary-sensor-show-no-value)
+- [Wie nutze ich die Kamera eines ESP32-CAM in ioBroker?](05.zahlen-auswahl-tasten-sensoren.md#use-camera-esp32-cam)
 
 ## [Was bedeuten die Meldungen im Adapter-Log?](06.log-meldungen.md)
 

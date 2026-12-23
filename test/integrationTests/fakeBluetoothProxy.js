@@ -3,7 +3,7 @@
  *
  * The ESPHome "host" platform the E2E suite uses has no Bluetooth, so a real firmware cannot deliver
  * advertisements on a CI runner. This server speaks the part of the native API (plaintext frames) the adapter
- * needs to connect: hello, device info, an empty entity list and ping. It records whether the adapter asked for
+ * needs to connect: hello, device info, the entity list (empty by default) and ping. It records whether the adapter asked for
  * advertisements and sends raw advertisements like a proxy does. The messages are built with the protobuf
  * classes of the client library, so they are encoded exactly as ESPHome encodes them.
  */
@@ -102,13 +102,15 @@ class FakeBluetoothProxy {
      * @param {number} [options.featureFlags] - bluetoothProxyFeatureFlags, 0 = no bluetooth_proxy component
      * @param {string} [options.host] - Address to listen on
      * @param {number} [options.port] - Port of the native API
+     * @param {object[]} [options.entities] - ListEntities...Response messages the device announces, none by default
      */
-    constructor({ name, mac, featureFlags = PROXY_FEATURE_FLAGS, host = '127.0.0.1', port = 6053 }) {
+    constructor({ name, mac, featureFlags = PROXY_FEATURE_FLAGS, host = '127.0.0.1', port = 6053, entities = [] }) {
         this.name = name;
         this.mac = mac;
         this.featureFlags = featureFlags;
         this.host = host;
         this.port = port;
+        this.entities = entities;
         this.server = null;
         /** Open API connections with their receive buffer and whether they asked for advertisements */
         this.connections = new Set();
@@ -476,6 +478,9 @@ class FakeBluetoothProxy {
             response.setBluetoothMacAddress(this.mac);
             this.send(socket, response);
         } else if (type === Number(pb.ListEntitiesRequest.id)) {
+            for (const entity of this.entities) {
+                this.send(socket, entity);
+            }
             this.send(socket, new pb.ListEntitiesDoneResponse());
         } else if (type === Number(pb.PingRequest.id)) {
             this.send(socket, new pb.PingResponse());
