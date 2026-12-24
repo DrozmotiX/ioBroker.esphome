@@ -16,6 +16,8 @@ class DeviceInfo {
     connectStatus = 'Initialisation needed';
     deletionRequested = false;
     deviceFriendlyName: string | null = null;
+    /** Host name announced via mDNS, used for matching a dashboard entry */
+    discoveryHostName?: string;
     /** Device information as reported by the device after connecting */
     deviceInfo?: DeviceInfoResponse | null = null;
     /** MAC address of the device without ":" */

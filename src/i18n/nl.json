@@ -39,5 +39,15 @@
     "Size": "Grootte",
     "The device did not answer yet, the adapter keeps trying to connect in the background.": "Het apparaat heeft nog niet geantwoord, de adapter blijft op de achtergrond proberen verbinding te maken.",
     "Timeout connecting to device %s, the adapter reconnects automatically when the device is available": "Time-out bij verbinden met apparaat %s, de adapter maakt automatisch opnieuw verbinding zodra het apparaat beschikbaar is",
-    "Unknown device %s": "Onbekend apparaat %s"
+    "Unknown device %s": "Onbekend apparaat %s",
+    "Cannot load devices from the ESPHome Dashboard": "Kan apparaten niet laden vanuit het ESPHome-dashboard",
+    "ESPHome Dashboard authentication failed": "Aanmelden bij het ESPHome-dashboard is mislukt",
+    "Configured in the ESPHome Dashboard": "Geconfigureerd in het ESPHome-dashboard",
+    "Discovered via mDNS": "Gevonden via mDNS",
+    "Import": "Importeren",
+    "This device is no longer available to import": "Dit apparaat is niet meer beschikbaar voor import",
+    "Reading ESPHome Dashboard configuration...": "Configuratie van het ESPHome-dashboard wordt gelezen…",
+    "Enable the native API in the ESPHome configuration before importing this device": "Schakel de native API in de ESPHome-configuratie in voordat je dit apparaat importeert",
+    "The ESPHome Dashboard configuration could not be read. Enter the connection details manually.": "De ESPHome-dashboardconfiguratie kon niet worden gelezen. Voer de verbindingsgegevens handmatig in.",
+    "Enter the device address to use the credentials from the ESPHome Dashboard": "Voer het apparaatadres in om de inloggegevens uit het ESPHome-dashboard te gebruiken"
 }

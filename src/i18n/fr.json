@@ -39,5 +39,15 @@
     "Size": "Taille",
     "The device did not answer yet, the adapter keeps trying to connect in the background.": "L'appareil n'a pas encore répondu, l'adaptateur continue d'essayer de se connecter en arrière-plan.",
     "Timeout connecting to device %s, the adapter reconnects automatically when the device is available": "Délai dépassé lors de la connexion à l'appareil %s, l'adaptateur se reconnecte automatiquement dès que l'appareil est disponible",
-    "Unknown device %s": "Appareil inconnu %s"
+    "Unknown device %s": "Appareil inconnu %s",
+    "Cannot load devices from the ESPHome Dashboard": "Impossible de charger les appareils depuis le tableau de bord ESPHome",
+    "ESPHome Dashboard authentication failed": "Échec de l’authentification auprès du tableau de bord ESPHome",
+    "Configured in the ESPHome Dashboard": "Configuré dans le tableau de bord ESPHome",
+    "Discovered via mDNS": "Détecté par mDNS",
+    "Import": "Importer",
+    "This device is no longer available to import": "Cet appareil ne peut plus être importé",
+    "Reading ESPHome Dashboard configuration...": "Lecture de la configuration du tableau de bord ESPHome…",
+    "Enable the native API in the ESPHome configuration before importing this device": "Activez l’API native dans la configuration ESPHome avant d’importer cet appareil",
+    "The ESPHome Dashboard configuration could not be read. Enter the connection details manually.": "Impossible de lire la configuration du tableau de bord ESPHome. Saisissez les paramètres de connexion manuellement.",
+    "Enter the device address to use the credentials from the ESPHome Dashboard": "Saisissez l’adresse de l’appareil pour utiliser les identifiants du tableau de bord ESPHome"
 }

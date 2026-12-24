@@ -34,8 +34,12 @@ class TestDeviceManagement extends EsphomeDeviceManagement {
     }
 }
 
-/** Fake adapter with the devices and calls the device management uses */
-function createAdapter(): {
+/**
+ * Fake adapter with the devices and calls the device management uses
+ *
+ * @param config - Adapter dashboard settings
+ */
+function createAdapter(config: Partial<ioBroker.AdapterConfig> = {}): {
     adapter: ConstructorParameters<typeof EsphomeDeviceManagement>[0];
     known: Record<string, ClientDetails>;
     discovered: Record<string, DiscoveredDevice>;
@@ -52,6 +56,7 @@ function createAdapter(): {
 
     const adapter = {
         namespace: 'esphome.0',
+        config,
         log: { info: noop, warn: noop, error: noop, debug: noop },
         on: noop,
         getObjectAsync: () => Promise.resolve({}),
@@ -60,6 +65,10 @@ function createAdapter(): {
         setObjectAsync: () => Promise.resolve(),
         setState: (id: string, val: unknown) => {
             states[id] = val;
+            return Promise.resolve();
+        },
+        setStateAsync: (id: string, state: unknown) => {
+            states[id] = state;
             return Promise.resolve();
         },
         setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms),
@@ -71,6 +80,7 @@ function createAdapter(): {
             added.push({ ip, apiPassword, encryptionKey });
             const device = new ClientDetails();
             device.storeConnectDetails(ip, !!encryptionKey);
+            device.discoveryHostName = discovered[ip]?.hostName;
             known[ip] = device;
             // A result for another device must not answer the dialog
             current?.onConnectResult('192.0.2.1', { error: 'other device' });
@@ -122,6 +132,29 @@ function knownDevice(ip: string): ClientDetails {
     return device;
 }
 
+/**
+ * Press the import button of a dashboard card.
+ *
+ * @param card - Dashboard device card
+ * @param context - Responses to dialogs
+ */
+async function importCard(card: DeviceInfo<string>, context: ActionContext): Promise<unknown> {
+    const action = card.actions?.find(action => action.id === 'adopt');
+    if (!action || !('handler' in action) || !action.handler) {
+        throw new Error('Dashboard card has no import action');
+    }
+    return action.handler(card.id, context);
+}
+
+/**
+ * Extract the URL from a mocked fetch call.
+ *
+ * @param input - URL or request passed to fetch
+ */
+function fetchUrl(input: Parameters<typeof fetch>[0]): string {
+    return typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+}
+
 describe('Device Management', () => {
     describe('translations', () => {
         it('has every text in every language', () => {
@@ -160,6 +193,151 @@ describe('Device Management', () => {
             const { adapter } = createAdapter();
             const [add] = (await new TestDeviceManagement(adapter).instanceDetails()).actions!;
             expect(add.title).to.deep.include({ en: 'Add device', de: 'Gerät hinzufügen' });
+        });
+    });
+
+    describe('dashboard devices', () => {
+        const externalUrl = 'https://dashboard.example.test/esphome/';
+        const encryptionKey = Buffer.alloc(32, 123).toString('base64');
+        let originalFetch: typeof globalThis.fetch;
+
+        beforeEach(() => {
+            originalFetch = globalThis.fetch;
+        });
+
+        afterEach(() => {
+            globalThis.fetch = originalFetch;
+        });
+
+        it('merges a matching mDNS entry and retrieves the key only on import', async () => {
+            const { adapter, added, discovered } = createAdapter({ ESPHomeDashboardUrl: externalUrl });
+            discovered['192.0.2.10'] = {
+                ip: '192.0.2.10',
+                hostName: 'kitchen.local.',
+                mac: 'AA:BB:CC:DD:EE:FF',
+                deviceFriendlyName: 'Kitchen mDNS',
+            };
+            const requests: string[] = [];
+            globalThis.fetch = input => {
+                const url = new URL(fetchUrl(input));
+                requests.push(url.pathname + url.search);
+                return Promise.resolve(
+                    Response.json(
+                        url.pathname.endsWith('/devices')
+                            ? {
+                                  configured: [
+                                      {
+                                          name: 'kitchen',
+                                          friendly_name: 'Kitchen',
+                                          address: 'Kitchen.local',
+                                          configuration: 'kitchen.yaml',
+                                      },
+                                  ],
+                                  importable: [{ name: 'unconfigured' }],
+                              }
+                            : { api: { encryption: { key: encryptionKey } } },
+                    ),
+                );
+            };
+            const dm = new TestDeviceManagement(adapter);
+            const cards = await dm.load();
+            expect(cards).to.have.lengthOf(1);
+            const [card] = cards;
+            expect(card).to.include({ id: 'dashboard:kitchen.yaml', name: 'Kitchen', identifier: '192.0.2.10' });
+            expect(card.group?.key).to.equal('dashboard');
+            expect(card.indicators?.map(indicator => indicator.id)).to.deep.equal(['dashboard', 'mdns']);
+            expect(await dm.detailsOf(card.id)).to.deep.include({
+                data: { name: 'Kitchen', ip: '192.0.2.10', mac: 'aabbccddeeff', configuration: 'kitchen.yaml' },
+            });
+            expect(requests).to.deep.equal(['/esphome/devices']);
+
+            expect(await importCard(card, createContext(undefined).context)).to.deep.equal({ refresh: 'devices' });
+            expect(requests[1]).to.equal('/esphome/json-config?configuration=kitchen.yaml');
+            expect(added).to.deep.equal([{ ip: '192.0.2.10', apiPassword: undefined, encryptionKey }]);
+            expect(await importCard(card, createContext(undefined).context)).to.deep.equal({ refresh: 'none' });
+
+            delete discovered['192.0.2.10'];
+            expect((await dm.load()).map(device => device.group?.key)).to.deep.equal(['known']);
+        });
+
+        it('uses the integrated dashboard locally and keeps known and mDNS devices visible on failure', async () => {
+            const { adapter, known, discovered, states } = createAdapter({
+                ESPHomeDashboardEnabled: true,
+                ESPHomeDashboardUrl: externalUrl,
+                ESPHomeDashboardPort: 7060,
+                ESPHomeDashboardUsername: 'tester',
+                ESPHomeDashboardPassword: 'fixture-password',
+            });
+            known['192.0.2.10'] = knownDevice('192.0.2.10');
+            discovered['192.0.2.11'] = { ip: '192.0.2.11', mac: '11:22:33:44:55:66', deviceFriendlyName: 'Workshop' };
+            let healthy = false;
+            globalThis.fetch = (input, options) => {
+                expect(fetchUrl(input)).to.equal('http://localhost:7060/devices');
+                expect(options?.headers).to.deep.equal({
+                    Authorization: `Basic ${Buffer.from('tester:fixture-password').toString('base64')}`,
+                });
+                expect(options?.redirect).to.equal('manual');
+                return Promise.resolve(healthy ? Response.json({ configured: [] }) : new Response('', { status: 401 }));
+            };
+            const dm = new TestDeviceManagement(adapter);
+            expect((await dm.instanceDetails()).indicators?.[0]?.value).to.deep.equal({
+                stateId: 'esphome.0.info.dashboardDeviceImport',
+            });
+            expect((await dm.load()).map(device => device.group?.key)).to.deep.equal(['known', 'discovered']);
+            expect(states['info.dashboardDeviceImport']).to.deep.equal({ val: 'authentication', ack: true });
+
+            healthy = true;
+            await dm.load();
+            expect(states['info.dashboardDeviceImport']).to.deep.equal({ val: '', ack: true });
+        });
+
+        it('asks only for the address when a dashboard entry has a key but no address', async () => {
+            const { adapter, added } = createAdapter({ ESPHomeDashboardUrl: externalUrl });
+            globalThis.fetch = input =>
+                Promise.resolve(
+                    Response.json(
+                        fetchUrl(input).endsWith('/devices')
+                            ? { configured: [{ name: 'garage', configuration: 'garage.yaml', address: null }] }
+                            : { api: { encryption: { key: encryptionKey } } },
+                    ),
+                );
+            const dm = new TestDeviceManagement(adapter);
+            const [card] = await dm.load();
+            expect(card.identifier).to.equal('garage.yaml');
+            const { context } = createContext(undefined);
+            context.showForm = (schema, options) => {
+                expect('items' in schema && Object.keys(schema.items)).to.deep.equal(['ip', 'hint']);
+                expect(JSON.stringify(options)).to.not.include(encryptionKey);
+                return Promise.resolve({ ip: '192.0.2.12' });
+            };
+            expect(await importCard(card, context)).to.deep.equal({ refresh: 'devices' });
+            expect(added).to.deep.equal([{ ip: '192.0.2.12', apiPassword: undefined, encryptionKey }]);
+        });
+
+        it('explains a missing native API and offers manual credentials for a missing configuration', async () => {
+            const { adapter, added } = createAdapter({ ESPHomeDashboardUrl: externalUrl });
+            let configExists = true;
+            globalThis.fetch = input =>
+                Promise.resolve(
+                    fetchUrl(input).endsWith('/devices')
+                        ? Response.json({
+                              configured: [{ name: 'garage', configuration: 'garage.yaml', address: '192.0.2.12' }],
+                          })
+                        : configExists
+                          ? Response.json({ esphome: { name: 'garage' } })
+                          : new Response(null, { status: 404 }),
+                );
+            const [card] = await new TestDeviceManagement(adapter).load();
+            const noApi = createContext(undefined);
+            expect(await importCard(card, noApi.context)).to.deep.equal({ refresh: 'none' });
+            expect(added).to.be.empty;
+            expect(noApi.messages[0]).to.have.property('en').that.includes('Enable the native API');
+
+            configExists = false;
+            const manual = createContext({ encryptionKey });
+            expect(await importCard(card, manual.context)).to.deep.equal({ refresh: 'devices' });
+            expect(manual.messages[0]).to.have.property('en').that.includes('Enter the connection details manually');
+            expect(added).to.deep.equal([{ ip: '192.0.2.12', apiPassword: undefined, encryptionKey }]);
         });
     });
 

@@ -39,5 +39,15 @@
     "Size": "大小",
     "The device did not answer yet, the adapter keeps trying to connect in the background.": "设备尚未响应，适配器将继续在后台尝试连接。",
     "Timeout connecting to device %s, the adapter reconnects automatically when the device is available": "连接设备 %s 超时，设备可用时适配器会自动重新连接",
-    "Unknown device %s": "未知设备 %s"
+    "Unknown device %s": "未知设备 %s",
+    "Cannot load devices from the ESPHome Dashboard": "无法从 ESPHome 控制面板加载设备",
+    "ESPHome Dashboard authentication failed": "ESPHome 控制面板身份验证失败",
+    "Configured in the ESPHome Dashboard": "已在 ESPHome 控制面板中配置",
+    "Discovered via mDNS": "通过 mDNS 发现",
+    "Import": "导入",
+    "This device is no longer available to import": "此设备已无法导入",
+    "Reading ESPHome Dashboard configuration...": "正在读取 ESPHome 控制面板中的配置…",
+    "Enable the native API in the ESPHome configuration before importing this device": "导入此设备前，请在 ESPHome 配置中启用原生 API",
+    "The ESPHome Dashboard configuration could not be read. Enter the connection details manually.": "无法读取 ESPHome 控制面板中的配置。请手动输入连接信息。",
+    "Enter the device address to use the credentials from the ESPHome Dashboard": "请输入设备地址，以使用 ESPHome 控制面板中的凭据"
 }
