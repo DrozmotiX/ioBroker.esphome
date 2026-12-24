@@ -92,7 +92,7 @@ npm run test:integration                      # starts the adapter in a test ioB
 
 > `npm run lint` locally does NOT enforce `--max-warnings 0` but CI does — always run the eslint command above directly.
 
-Unit tests live next to the code they test as `src/**/*.test.ts` (e.g. `src/lib/dashboardApi.test.ts`) and run via `npm run test:unit`. The integration test suite lives in `test/integrationTests/` (index, dashboard_tests, docker_dashboard_tests, version_fetch_tests, version_migration_tests, e2e_device_tests, known_device_tests, settings_cleanup_tests, ble_forwarding_tests, ble_gatt_tests) and is imported by `test/integration.js`.
+Unit tests live next to the code they test as `src/**/*.test.ts` (e.g. `src/lib/dashboardApi.test.ts`) and run via `npm run test:unit`. The integration test suite lives in `test/integrationTests/` (index, dashboard_tests, docker_dashboard_tests, version_fetch_tests, version_migration_tests, e2e_device_tests, known_device_tests, settings_cleanup_tests, ble_forwarding_tests, ble_gatt_tests, camera_tests) and is imported by `test/integration.js`.
 
 ### End-to-end test with a real ESPHome device
 
@@ -368,7 +368,7 @@ GitHub release. A green `release-script` run therefore does not mean anything wa
   the tag onto the fixed commit (`git tag -f -a vX.Y.Z <commit>` + `git push --force origin
 refs/tags/vX.Y.Z`), which re-triggers the build. Only safe while nothing was published under that
   version - check `npm view iobroker.esphome@X.Y.Z` and the GitHub releases first.
-- `deploy` needs the full `adapter-tests` matrix (3 Node versions × Ubuntu and macOS) to pass, so a flaky leg leaves a pushed tag
+- `deploy` needs the full `adapter-tests` matrix (3 Node versions × Ubuntu and Windows) to pass, so a flaky leg leaves a pushed tag
   with nothing published. That is the normal recovery case for the point above.
 - The ioBroker translator service behind the `iobroker` plugin regularly answers 501/503 and then
   **rolls the whole release back**. Prepare the news entry in `io-package.json` under the **exact

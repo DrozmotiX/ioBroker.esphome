@@ -646,6 +646,14 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
             // Initialise data for states
             clientDetails[host].client.on('newEntity', async entity => {
                 this.log.debug(`EntityData: ${JSON.stringify(entity.config)}`);
+                // A camera has no value to show or control, only images. Without a state listener an image another
+                // API client requests is not written to the log either.
+                if (entity.type === 'Camera') {
+                    this.log.info(
+                        `${clientDetails[host].deviceFriendlyName} announced Camera "${entity.name}", it is ignored: use the ioBroker.cameras adapter for its images`,
+                    );
+                    return;
+                }
                 try {
                     // Store relevant information into memory object
                     const details: EntityDetails = {

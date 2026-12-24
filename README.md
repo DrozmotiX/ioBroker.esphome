@@ -581,6 +581,8 @@ If you like my work, please consider a personal donation
 - (@SimonFischer04) **NEW**: The instances of the BLE adapter under its current name ioBroker.ble2 (`ble2.0`, ...) can be selected as target
 - **FIXED**: Light `colorTemperature` reads and writes now use ESPHome’s native mired values (#582). Update scripts and scenes that compensate for the old scaling. For example, write `370` for 370 mireds.
 - **FIXED**: ioBroker now acknowledges local TextSensor writes for existing display scripts while the device is connected (#590). Use an ESPHome `text:` entity to send a value to the device.
+- (@DutchmanNL) **FIXED**: Cameras (`esp32_camera`) no longer create an empty folder or a "not yet supported" warning. The adapter ignores them, the documentation explains how to use their images with the ioBroker.cameras adapter (#615)
+- (@DutchmanNL) **DOCS**: Installing from the GitHub URL does not work, the documentation names the npm commands to use instead
 - (@DutchmanNL) **FIXED**: A wrong API password is logged once per outage instead of on every reconnect attempt (#586)
 - (@DutchmanNL) **FIXED**: When the ESPHome Dashboard cannot create its configuration directory, the error is logged with its cause and, for a permission error, the hint to run `iobroker fix` (#585)
 - (@DutchmanNL) **FIXED**: Errors like `Cannot read properties of undefined (reading 'type')` when a device disconnects, is removed or is added again while its values are still being written
