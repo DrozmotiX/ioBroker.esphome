@@ -168,9 +168,12 @@ class FakeAdapter implements BleGattBridgeAdapter {
     public readonly subscriptions: string[] = [];
     private nextTimer = 1;
     public readonly warnings: string[] = [];
+    public readonly infos: string[] = [];
     public readonly log = {
         debug: (): void => {},
-        info: (): void => {},
+        info: (message: string): void => {
+            this.infos.push(message);
+        },
         warn: (message: string): void => {
             this.warnings.push(message);
         },
@@ -308,6 +311,71 @@ describe('lib/bleGattBridge => BleGattBridge', () => {
         await disabled.handleMessage({ command: 'gatt:connect', message: {}, from: BLE } as ioBroker.Message);
         expect(disabledAdapter.sent).to.deep.equal([]);
         expect(disabledAdapter.subscriptions).to.deep.equal([]);
+    });
+
+    describe('targets', () => {
+        /**
+         * A bridge with a proxy that can connect, and a gatt:connect of the target
+         *
+         * @param target - The target instance
+         */
+        async function run(target: string): Promise<{ adapter: FakeAdapter; client: FakeProxyClient; answer: any }> {
+            const targetAdapter = new FakeAdapter();
+            const targetClient = new FakeProxyClient();
+            const targetForwarder = new BleForwarder(targetAdapter, target);
+            const targetBridge = new BleGattBridge(targetAdapter, targetForwarder);
+            targetForwarder.attach(HOST, targetClient.asClient());
+            const info = deviceInfo('proxy-og', ACTIVE_PROXY_FLAGS);
+            targetForwarder.initialized(HOST, info);
+            targetBridge.initialized(HOST, info);
+
+            const from = `system.adapter.${target}`;
+            const alive = targetBridge.handleStateChange(`${from}.alive`, { val: true } as ioBroker.State);
+            expect(alive, 'the state alive belongs to the bridge').to.equal(targetAdapter.subscriptions.length > 0);
+
+            const message = { gatewayId: 'proxy-og', address: DEVICE, addressType: 'public', epoch: 1 };
+            const callback = { message, id: 7, ack: false, time: 0 };
+            const done = targetBridge.handleMessage({
+                command: 'gatt:connect',
+                message,
+                from,
+                callback,
+            } as unknown as ioBroker.Message);
+            targetClient.connectionResponse(DEVICE_ADDRESS, true, 185);
+            await done;
+            targetBridge.disconnected(HOST);
+            targetBridge.stop();
+            const answer = targetAdapter.sent.find(m => m.callback === callback)?.message;
+            return { adapter: targetAdapter, client: targetClient, answer };
+        }
+
+        it('is inactive with ioBroker.ble-gateway, which only takes advertisements', async () => {
+            const { adapter: gateway, client: proxy, answer } = await run('ble-gateway.0');
+
+            expect(gateway.sentWith('gateway:announce')).to.deep.equal([]);
+            expect(gateway.subscriptions).to.deep.equal([]);
+            // Only the interval of the forwarder
+            expect([...gateway.intervals.values()].map(i => i.ms)).to.deep.equal([10000]);
+            expect(gateway.timeouts.size).to.equal(0);
+            expect(gateway.infos.join('\n')).not.to.include('can connect to BLE devices');
+            expect(gateway.warnings).to.deep.equal([]);
+            // Neither asked for its free slots nor for a connection
+            expect(proxy.sent).to.deep.equal([]);
+            expect(answer.error.code).to.equal('INVALID_PAYLOAD');
+            // Apart from that answer only what the forwarder sends
+            expect(gateway.sent.map(m => m.command)).to.deep.equal(['gateway:advertisements', 'gatt:connect']);
+        });
+
+        it('is active with ioBroker.ble2', async () => {
+            const { adapter: ble2, client: proxy, answer } = await run('ble2.0');
+
+            expect(ble2.sentWith('gateway:announce')).to.have.length(1);
+            expect(ble2.sentWith('gateway:announce')[0].instance).to.equal('ble2.0');
+            expect(ble2.subscriptions).to.deep.equal(['system.adapter.ble2.0.alive']);
+            expect(ble2.infos.join('\n')).to.include('can connect to BLE devices for ble2.0');
+            expect(proxy.sentOf('SubscribeBluetoothConnectionsFreeRequest')).to.have.length(1);
+            expect(answer).to.deep.equal({ error: null, result: { mtu: 185 } });
+        });
     });
 
     it('watches whether ioBroker.ble is alive', () => {

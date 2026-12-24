@@ -1,17 +1,18 @@
 import { createHash } from 'node:crypto';
 import type { Client, DeviceInfoResponse } from '@2colors/esphome-native-api';
 
-// Forwards the BLE advertisements ESPHome Bluetooth proxies receive to the ioBroker.ble adapter.
+// Forwards the BLE advertisements ESPHome Bluetooth proxies receive to ioBroker.ble-gateway or ioBroker.ble2.
 //
-// ioBroker.ble decodes advertisements (BTHome, Xiaomi, ...) and accepts them from other adapters over its
-// gateway interface "ble-gateway/1": sendTo('ble2.0', 'gateway:advertisements', { gatewayId, items }).
+// Both accept them from other adapters with the same message:
+// sendTo('ble-gateway.0', 'gateway:advertisements', { gatewayId, items }). ioBroker.ble-gateway distributes them to
+// adapters that decode them, e.g. ioBroker.ble; ioBroker.ble2 decodes them itself (BTHome, Xiaomi, ...).
 // This adapter owns the API connection to the device, so it is the one that can deliver them. It passes the
-// raw payload on without looking into it; everything that is Bluetooth knowledge stays in ioBroker.ble.
+// raw payload on without looking into it; everything that is Bluetooth knowledge stays in the receiving adapters.
 
-/** Command of the gateway interface of ioBroker.ble that takes a batch of advertisements */
+/** Command that takes a batch of advertisements, the same for every target */
 export const BLE_GATEWAY_COMMAND = 'gateway:advertisements';
 
-/** ioBroker.ble accepts at most this many advertisements per message */
+/** The targets accept at most this many advertisements per message */
 export const MAX_ADVERTISEMENTS_PER_MESSAGE = 500;
 
 /** Bit of bluetoothProxyFeatureFlags: the device sends advertisements as raw payload (ESPHome 2023.6.0 and newer) */
@@ -20,7 +21,7 @@ const FEATURE_RAW_ADVERTISEMENTS = 1 << 5;
 /** Type of the API message with a batch of raw advertisements */
 const RAW_ADVERTISEMENTS_MESSAGE = 'BluetoothLERawAdvertisementsResponse';
 
-/** An advertisement as the gateway interface of ioBroker.ble expects it */
+/** An advertisement as the targets expect it */
 export interface GatewayAdvertisement {
     /** MAC address of the sending BLE device in lowercase with colons */
     address: string;
@@ -73,8 +74,8 @@ export interface BleForwarderOptions {
     /** Advertisements are collected for this long and then sent in one message */
     flushIntervalMs: number;
     /**
-     * A gateway that received nothing for this long sends an empty batch, so ioBroker.ble knows it is still
-     * there. ioBroker.ble considers a gateway offline after 60 seconds without a message. It is checked every
+     * A gateway that received nothing for this long sends an empty batch, so the target knows it is still
+     * there. The target considers a gateway offline after 60 seconds without a message. It is checked every
      * third of this time, so the longest gap is 4/3 of it (40 s), well below the 60 s.
      */
     heartbeatIntervalMs: number;
@@ -89,10 +90,10 @@ const defaultOptions: BleForwarderOptions = {
 };
 
 /**
- * The instance of ioBroker.ble the advertisements are forwarded to. Both adapter names offer the gateway
- * interface: "ble2" (the current one) and "ble".
+ * The instance the advertisements are forwarded to: of ioBroker.ble-gateway, ioBroker.ble2 or ioBroker.ble, which take
+ * the same message.
  *
- * @param setting - Value of the setting "bleForwardInstance", e.g. "ble2.0"
+ * @param setting - Value of the setting "bleForwardInstance", e.g. "ble-gateway.0"
  * @returns The instance, null when forwarding is disabled
  */
 export function bleTargetInstance(setting: unknown): string | null {
@@ -100,7 +101,7 @@ export function bleTargetInstance(setting: unknown): string | null {
         return null;
     }
     const instance = setting.trim().replace(/^system\.adapter\./, '');
-    return /^ble2?\.\d+$/.test(instance) ? instance : null;
+    return /^(?:ble-gateway|ble2?)\.\d+$/.test(instance) ? instance : null;
 }
 
 /**
@@ -174,7 +175,7 @@ export function toGatewayAdvertisement(advertisement: RawAdvertisement): Gateway
 }
 
 /**
- * ID of a device as gateway. ioBroker.ble prefixes it with the instance: "esphome.0:proxy-og".
+ * ID of a device as gateway. The target prefixes it with the instance: "esphome.0:proxy-og".
  * The ESPHome name is used, as that is what people know their proxies by.
  *
  * @param name - Name of the device (ESPHome node name)
@@ -210,7 +211,7 @@ interface Gateway {
 }
 
 /**
- * Collects the advertisements of all Bluetooth proxies and delivers them to ioBroker.ble in batches
+ * Collects the advertisements of all Bluetooth proxies and delivers them to the target in batches
  */
 export class BleForwarder {
     private readonly adapter: BleForwarderAdapter;
@@ -219,12 +220,12 @@ export class BleForwarder {
     private readonly gateways = new Map<string, Gateway>();
     private heartbeatTimer: unknown;
 
-    /** Instance of ioBroker.ble the advertisements go to, null when forwarding is disabled */
+    /** Instance the advertisements go to, see bleTargetInstance(); null when forwarding is disabled */
     public readonly target: string | null;
 
     /**
      * @param adapter - The adapter instance
-     * @param target - Instance of ioBroker.ble to forward to, see bleTargetInstance(); null disables forwarding
+     * @param target - Instance to forward to, see bleTargetInstance(); null disables forwarding
      * @param options - Timing, only set in tests
      */
     public constructor(
@@ -267,7 +268,7 @@ export class BleForwarder {
         this.gateways.set(host, gateway);
 
         // The client library parses raw advertisements itself and drops the payload while doing so
-        // (mapRawAdvertisement in lib/utils/mapMessageByType.js). ioBroker.ble needs exactly that payload, so
+        // (mapRawAdvertisement in lib/utils/mapMessageByType.js). The target needs exactly that payload, so
         // the message is taken from the frame helper, which emits it as received.
         client.connection.frameHelper.on('message', (message: ApiMessage) => this.onApiMessage(gateway, message));
 
@@ -308,8 +309,8 @@ export class BleForwarder {
             [...this.gateways.values()].find(other => other !== gateway && other.id === candidate);
         const clash = taken(id);
         if (clash) {
-            // Two proxies with the same name would be one gateway in ioBroker.ble2 and get each other's commands. The
-            // fallback keeps its suffix when the name is cut to 64 characters, and gets a number if it is taken itself.
+            // Two proxies with the same name would be one gateway for the target, in ioBroker.ble2 they would get each
+            // other's commands. The fallback keeps its suffix when the name is cut to 64 characters, and gets a number if it is taken itself.
             const name = id;
             const unique = (suffix: string): string => `${name.slice(0, Math.max(1, 64 - suffix.length))}${suffix}`;
             // At most 24 characters for the host, a longer one (e.g. a DNS name) becomes a short hash of it
@@ -337,7 +338,7 @@ export class BleForwarder {
         this.adapter.log.info(
             `Forwarding the BLE advertisements of ${gateway.id} (${host}) to ${this.target} as gateway "${gateway.id}"`,
         );
-        // Tell ioBroker.ble right away that this gateway exists, even if no BLE device is in range
+        // Tell the target right away that this gateway exists, even if no BLE device is in range
         this.send(gateway, []);
     }
 
@@ -456,7 +457,7 @@ export class BleForwarder {
     }
 
     /**
-     * Keeps gateways that currently receive nothing known to ioBroker.ble
+     * Keeps gateways that currently receive nothing known to the target
      */
     private heartbeat(): void {
         const now = this.options.now();
@@ -468,7 +469,7 @@ export class BleForwarder {
     }
 
     /**
-     * Delivers a batch to ioBroker.ble. No answer is awaited: a lost batch does no harm, the BLE devices
+     * Delivers a batch to the target. No answer is awaited: a lost batch does no harm, the BLE devices
      * send again within seconds.
      *
      * @param gateway - The device that received the advertisements

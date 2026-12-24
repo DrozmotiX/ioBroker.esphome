@@ -166,6 +166,12 @@ describe('lib/bleForwarder', () => {
             expect(bleTargetInstance('system.adapter.ble2.3')).to.equal('ble2.3');
         });
 
+        it('accepts an instance of ioBroker.ble-gateway', () => {
+            expect(bleTargetInstance('ble-gateway.0')).to.equal('ble-gateway.0');
+            expect(bleTargetInstance(' ble-gateway.12 ')).to.equal('ble-gateway.12');
+            expect(bleTargetInstance('system.adapter.ble-gateway.1')).to.equal('ble-gateway.1');
+        });
+
         it('treats everything else as "do not forward"', () => {
             for (const setting of [
                 '',
@@ -176,6 +182,10 @@ describe('lib/bleForwarder', () => {
                 'ble2',
                 'esphome.0',
                 'ble.0.1',
+                'ble-gateway',
+                'ble-gateway.x',
+                'ble-gateway2.0',
+                'ble-gateway.0.1',
                 undefined,
                 null,
                 0,
@@ -324,6 +334,31 @@ describe('lib/bleForwarder', () => {
                 { instance: 'ble.0', command: BLE_GATEWAY_COMMAND, message: { gatewayId: 'proxy-og', items: [] } },
             ]);
             expect(adapter.infos.join('\n')).to.include('proxy-og').and.to.include('ble.0');
+        });
+
+        it('sends ioBroker.ble-gateway the same messages as ioBroker.ble2', () => {
+            const sentTo = (target: string): FakeAdapter['sent'] => {
+                let now = 0;
+                const targetAdapter = new FakeAdapter();
+                const targetClient = new FakeClient();
+                const targetForwarder = new BleForwarder(targetAdapter, target, { now: () => now });
+                targetForwarder.attach(HOST, targetClient.asClient());
+                targetForwarder.initialized(HOST, deviceInfo('proxy-og', PROXY_FLAGS));
+                targetClient.receive(
+                    rawAdvertisementsMessage([{ address: 0xa4c138123456, rssi: -67, hex: BTHOME_HEX }]),
+                );
+                targetAdapter.runTimeouts();
+                now = 30000;
+                targetAdapter.runIntervals();
+                targetForwarder.stop();
+                expect(targetAdapter.sent.every(entry => entry.instance === target)).to.equal(true);
+                return targetAdapter.sent;
+            };
+
+            const toGateway = sentTo('ble-gateway.0');
+            // Announced, one advertisement, still there
+            expect(toGateway.map(entry => entry.message.items.length)).to.deep.equal([0, 1, 0]);
+            expect(toGateway.map(entry => ({ ...entry, instance: 'ble2.0' }))).to.deep.equal(sentTo('ble2.0'));
         });
 
         it('leaves devices without bluetooth_proxy alone', () => {
