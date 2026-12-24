@@ -2,7 +2,8 @@ import type { Client, DeviceInfoResponse } from '@2colors/esphome-native-api';
 import { pb } from '@2colors/esphome-native-api/lib/utils/messages';
 import { macFromAddress, type BleForwarder } from './bleForwarder';
 
-// Connections to BLE devices through Bluetooth proxies, for ioBroker.ble.
+// Connections to BLE devices through Bluetooth proxies, for ioBroker.ble2 ("ioBroker.ble" below). Not available with
+// ioBroker.ble-gateway as target, see BleGattBridge.target.
 //
 // ioBroker.ble decides which device to connect to through which gateway and sends the "gatt:*" commands of
 // its gateway interface "ble-gateway/1" to this adapter, which owns the API connection to the proxies.
@@ -300,9 +301,14 @@ export class BleGattBridge {
         }
     }
 
-    /** The instance of ioBroker.ble, null when forwarding is disabled */
+    /**
+     * The instance of ioBroker.ble, null when forwarding is disabled. Also null with ioBroker.ble-gateway as target:
+     * it only takes advertisements and does not answer "gateway:announce". Without a target the bridge does nothing
+     * and refuses every gatt:* command.
+     */
     private get target(): string | null {
-        return this.forwarder.enabled ? this.forwarder.target : null;
+        const { target } = this.forwarder;
+        return target?.startsWith('ble-gateway.') ? null : target;
     }
 
     /**
@@ -909,7 +915,7 @@ export class BleGattBridge {
         const invalid = (message: string): GatewayError => new GatewayError('INVALID_PAYLOAD', message);
         if (!this.target || obj.from !== `system.adapter.${this.target}`) {
             throw invalid(
-                `Only ${this.target ?? 'the configured instance of ioBroker.ble'} may use the Bluetooth proxies`,
+                `Only ${this.target ?? 'an instance of ioBroker.ble2 selected in the settings'} may use the Bluetooth proxies`,
             );
         }
         const payload: unknown = obj.message;

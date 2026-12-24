@@ -1,5 +1,6 @@
 const ble_forwarding_tests = require('./ble_forwarding_tests');
 const ble_gatt_tests = require('./ble_gatt_tests');
+const camera_tests = require('./camera_tests');
 const dashboard_tests = require('./dashboard_tests');
 const docker_dashboard_tests = require('./docker_dashboard_tests');
 const e2e_device_tests = require('./e2e_device_tests');
@@ -58,9 +59,12 @@ exports.runTests = function (suite) {
     // Runs always: YAML files are written to the instance data directory, no Python
     yaml_file_tests.runTests(suite);
 
-    // Runs always: the Bluetooth proxy is a fake device speaking the native API, ioBroker.ble is not needed
+    // Runs always: the Bluetooth proxy is a fake device speaking the native API, no receiving adapter is needed
     ble_forwarding_tests.runTests(suite);
 
-    // Runs always: the same fake Bluetooth proxy, connections to BLE devices in the name of ioBroker.ble
+    // Runs always: the same fake Bluetooth proxy, connections to BLE devices in the name of ioBroker.ble2
     ble_gatt_tests.runTests(suite);
+
+    // Runs always: the same fake device, announcing a camera
+    camera_tests.runTests(suite);
 };

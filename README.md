@@ -55,8 +55,11 @@ If you like my work, please consider a personal donation
 - (@SimonFischer04) **NEW**: Bluetooth proxies with `bluetooth_proxy: active: true` let the BLE adapter connect to BLE devices (read, write, notifications), e.g. to set the clock of a thermometer. Needs a BLE adapter that supports connections through gateways
 - (@SimonFischer04) **NEW**: Bluetooth proxies support the command `gatt:writeSequence` of the BLE adapter, which it uses for firmware updates of pvvx thermometers, and `gatt:writeDescriptor`, with which it switches notifications on
 - (@SimonFischer04) **NEW**: The instances of the BLE adapter under its current name ioBroker.ble2 (`ble2.0`, ...) can be selected as target
+- (@SimonFischer04) **NEW**: Bluetooth proxies: the BLE advertisements can also be forwarded to ioBroker.ble-gateway (`ble-gateway.0`, ...), which distributes them to adapters such as ioBroker.ble. Needs a version of ioBroker.ble-gateway that accepts advertisements of other adapters. Connections to BLE devices through a proxy still need ioBroker.ble2
 - **FIXED**: Light `colorTemperature` reads and writes now use ESPHome’s native mired values (#582). Update scripts and scenes that compensate for the old scaling. For example, write `370` for 370 mireds.
 - **FIXED**: ioBroker now acknowledges local TextSensor writes for existing display scripts while the device is connected (#590). Use an ESPHome `text:` entity to send a value to the device.
+- (@DutchmanNL) **FIXED**: Cameras (`esp32_camera`) no longer create an empty folder or a "not yet supported" warning. The adapter ignores them, the documentation explains how to use their images with the ioBroker.cameras adapter (#615)
+- (@DutchmanNL) **DOCS**: Installing from the GitHub URL does not work, the documentation names the npm commands to use instead
 - (@DutchmanNL) **FIXED**: A wrong API password is logged once per outage instead of on every reconnect attempt (#586)
 - (@DutchmanNL) **FIXED**: When the ESPHome Dashboard cannot create its configuration directory, the error is logged with its cause and, for a permission error, the hint to run `iobroker fix` (#585)
 - (@DutchmanNL) **FIXED**: The reconnect interval has one default of 30 seconds: the admin field, its help text and an empty field now match what new installations get (#579)
