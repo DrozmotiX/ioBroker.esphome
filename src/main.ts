@@ -1132,9 +1132,15 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
      * @param [state] State-Object, without it the states are created without a value
      */
     async handleExtraEntity(host: string, entity: Entity, state?: EntityState): Promise<void> {
+        const details = entityDetails(host, entity.id);
+        const deviceName = clientDetails[host].deviceName;
         for (const { id, attribute, value, type, writable, unit, common } of extraEntityStates(entity, state)) {
+            // The descriptor is dropped when the connection is lost or the device is removed while a state is written
+            if (clientDetails[host] === undefined || entityDetails(host, entity.id) !== details) {
+                return;
+            }
             await this.stateSetCreate(
-                `${clientDetails[host].deviceName}.${entity.type}.${entity.id}.${id}`,
+                `${deviceName}.${entity.type}.${entity.id}.${id}`,
                 attribute,
                 value,
                 unit,
