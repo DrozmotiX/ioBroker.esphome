@@ -33,6 +33,7 @@ import EsphomeDeviceManagement, {
     type EsphomeDeviceSource,
     isWifiSignalSensor,
 } from './lib/deviceManagement';
+import { extraEntityCommand, extraEntityStates, isExtraEntity, registerExtraEntities } from './lib/extraEntities';
 import ClientDetails from './lib/helpers';
 import { getAdapterHelp } from './lib/help';
 import OfflineNotifications from './lib/offlineNotifications';
@@ -125,6 +126,9 @@ const COLOR_CAPABILITY = {
     COLD_WARM_WHITE: 16,
     RGB: 32,
 };
+
+// Before the first client is created, its constructor reads the list of entity types
+registerExtraEntities();
 
 class Esphome extends utils.Adapter implements EsphomeDeviceSource {
     private readonly offlineNotifications = new OfflineNotifications(this);
@@ -910,6 +914,15 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                                     break;
                                 }
 
+                                case 'Date':
+                                case 'Time':
+                                case 'DateTime':
+                                case 'Valve':
+                                case 'Event':
+                                case 'Update':
+                                    await this.handleExtraEntity(host, entity, state);
+                                    break;
+
                                 default:
                                     if (!warnMessages[entityDetails(host, entity.id).type]) {
                                         this.log.warn(
@@ -1112,6 +1125,32 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
             );
         } catch (error) {
             this.errorHandler(`[espHomeDashboard]`, error);
+        }
+    }
+
+    /**
+     * Create or update the states of the entity types in src/lib/extraEntities.ts
+     *
+     * @param host IP-Address of client
+     * @param entity Entity-Object of value
+     * @param [state] State-Object, without it the states are created without a value
+     */
+    async handleExtraEntity(host: string, entity: Entity, state?: EntityState): Promise<void> {
+        const details = entityDetails(host, entity.id);
+        const deviceName = clientDetails[host].deviceName;
+        for (const { id, attribute, value, type, writable, unit, common } of extraEntityStates(entity, state)) {
+            // The descriptor is dropped when the connection is lost or the device is removed while a state is written
+            if (clientDetails[host] === undefined || entityDetails(host, entity.id) !== details) {
+                return;
+            }
+            await this.stateSetCreate(
+                `${deviceName}.${entity.type}.${entity.id}.${id}`,
+                attribute,
+                value,
+                unit,
+                writable,
+                { ...common, type },
+            );
         }
     }
 
@@ -1411,13 +1450,13 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
 
             // default to type string if value is null to avoid errors like:
             //   Object 004B1296140C.info.area is invalid: obj.common.type has an invalid value (undefined) but has to be one of number, string, boolean, array, object, mixed, json This will throw an error up from js-controller version 7.0.0!
-            common.type = (value == null ? 'string' : typeof value) as ioBroker.CommonType;
+            common.type ??= (value == null ? 'string' : typeof value) as ioBroker.CommonType;
 
             common.role = stateAttr[name] !== undefined ? stateAttr[name].role || 'state' : 'state';
             if (stateAttr[name]?.states) {
                 common.states = stateAttr[name].states;
             }
-            common.read = true;
+            common.read ??= true;
             common.unit = unit !== undefined ? unit || '' : '';
             // common.write = stateAttr[name] !== undefined ? stateAttr[name].write || false : false;
             common.write = writable !== undefined ? writable || false : false;
@@ -1931,6 +1970,27 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                 // TypeScript migration, although the library types it as number
                 const entityKey = device[4] as unknown as number;
 
+                // Handle Date, Time, DateTime, Valve, Event and Update
+                if (isExtraEntity(details.type)) {
+                    const { message, error, button } = extraEntityCommand(
+                        details,
+                        Number(device[4]),
+                        device[5],
+                        state.val,
+                    );
+                    if (error) {
+                        this.log.warn(`[onStateChange] ${JSON.stringify(state.val)} not sent to ${id}: ${error}`);
+                        return;
+                    }
+                    if (message) {
+                        client.client!.connection.sendMessage(message);
+                    }
+                    if (button) {
+                        await this.setForeignStateAsync(id, { val: false, ack: true });
+                    }
+                    return;
+                }
+
                 // Handle Switch State
                 if (details.type === `Switch`) {
                     const value = state.val as boolean;
@@ -2206,6 +2266,15 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                 );
                 break;
             }
+            // Events report nothing until they happen, the others may have no value yet
+            case 'Date':
+            case 'Time':
+            case 'DateTime':
+            case 'Valve':
+            case 'Event':
+            case 'Update':
+                await this.handleExtraEntity(host, entity);
+                break;
         }
     }
 

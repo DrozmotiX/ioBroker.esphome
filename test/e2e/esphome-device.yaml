@@ -96,6 +96,12 @@ button:
       on_press:
           - lambda: '++id(button_presses);'
           - component.update: e2e_button_presses
+    - platform: template
+      name: 'E2E Event Button'
+      on_press:
+          - event.trigger:
+                id: e2e_event
+                event_type: single
 
 output:
     - platform: template
@@ -160,3 +166,36 @@ lock:
     - platform: template
       name: 'E2E Lock'
       optimistic: true
+
+datetime:
+    - platform: template
+      name: 'E2E Date'
+      type: date
+      optimistic: true
+      initial_value: '2026-01-31'
+    - platform: template
+      name: 'E2E Time'
+      type: time
+      optimistic: true
+      initial_value: '06:30:00'
+    - platform: template
+      name: 'E2E Date Time'
+      type: datetime
+      optimistic: true
+      initial_value: '2026-01-31 06:30:00'
+
+valve:
+    - platform: template
+      name: 'E2E Valve'
+      optimistic: true
+      has_position: true
+      stop_action:
+          - logger.log: 'Valve stopped'
+
+event:
+    - platform: template
+      name: 'E2E Event'
+      id: e2e_event
+      event_types:
+          - single
+          - double

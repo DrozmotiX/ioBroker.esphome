@@ -9,7 +9,7 @@
  */
 
 const net = require('node:net');
-const { pb } = require('@2colors/esphome-native-api/lib/utils/messages');
+const { pb, id_to_type } = require('@2colors/esphome-native-api/lib/utils/messages');
 const { varuint_to_bytes, recv_varuint } = require('@2colors/esphome-native-api/lib/utils');
 const { BinaryWriter } = require('google-protobuf');
 
@@ -111,6 +111,8 @@ class FakeBluetoothProxy {
         this.host = host;
         this.port = port;
         this.entities = entities;
+        /** Every ...CommandRequest received in order, e.g. { type: 'ValveCommandRequest', key: 1, ... } */
+        this.commands = [];
         this.server = null;
         /** Open API connections with their receive buffer and whether they asked for advertisements */
         this.connections = new Set();
@@ -494,6 +496,11 @@ class FakeBluetoothProxy {
         } else if (type === Number(pb.UnsubscribeBluetoothLEAdvertisementsRequest.id)) {
             this.unsubscriptions++;
             connection.subscribed = false;
+        } else if (id_to_type[type]?.endsWith('CommandRequest')) {
+            this.commands.push({
+                type: id_to_type[type],
+                ...pb[id_to_type[type]].deserializeBinary(payload).toObject(),
+            });
         } else {
             this.onGattMessage(socket, type, payload);
         }

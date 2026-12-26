@@ -53,7 +53,33 @@ declare module '@2colors/esphome-native-api/lib/utils/messages' {
         BluetoothGATTNotifyRequest: PbMessageClass;
         /** Writes a descriptor */
         BluetoothGATTWriteDescriptorRequest: PbMessageClass;
+        /** Sets a date: key, year, month, day, device_id */
+        DateCommandRequest: PbMessageClass;
+        /** Sets a time: key, hour, minute, second, device_id */
+        TimeCommandRequest: PbMessageClass;
+        /** Sets a date with time: key, epoch_seconds, device_id */
+        DateTimeCommandRequest: PbMessageClass;
+        /** Moves a valve: key, has_position, position, stop, device_id */
+        ValveCommandRequest: PbMessageClass;
+        /** Checks for or installs an update: key, command, device_id */
+        UpdateCommandRequest: PbMessageClass;
         /** Asks the proxy to report its free connection slots */
         SubscribeBluetoothConnectionsFreeRequest: PbMessageClass;
     };
+}
+
+/** Base class of all entities (lib/entities/Base.js), the name of a subclass is its entity type */
+declare module '@2colors/esphome-native-api/lib/entities/Base' {
+    /** Listens to the states of one entity */
+    class BaseEntity {
+        /** Name of the message with the state of the entity */
+        static getStateResponseName(): string;
+    }
+    export default BaseEntity;
+}
+
+/** Entity classes by type (lib/entities/index.js). Every client handles the types in this list. */
+declare module '@2colors/esphome-native-api/lib/entities' {
+    import type BaseEntity from '@2colors/esphome-native-api/lib/entities/Base';
+    export const Entities: Record<string, typeof BaseEntity>;
 }

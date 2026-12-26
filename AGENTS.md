@@ -12,6 +12,7 @@ Single-file adapter (`src/main.ts`, ~2700 lines) extending `@iobroker/adapter-co
 | ---------------------------------- | ---------------------------------------------------------------------------------- |
 | `src/lib/helpers.ts`               | `DeviceInfo` / `ClientDetails` classes – one instance per ESP device               |
 | `src/lib/stateAttr.ts`             | Human-readable metadata for ioBroker state objects (name, role, type)              |
+| `src/lib/extraEntities.ts`         | Date, Time, DateTime, Valve, Event, Update: entity classes, states and commands    |
 | `src/lib/yamlFileManager.ts`       | Upload/download/delete YAML config files for the ESPHome directory, which one      |
 | `src/lib/dashboardApi.ts`          | Dashboard API helpers                                                              |
 | `src/lib/dashboard.ts`             | ESPHome Dashboard: versions, config migration, process start / stop                |
@@ -79,6 +80,11 @@ When adding a new ESP entity type, add a matching entry to `src/lib/stateAttr.ts
 3. For entities with no state events (e.g., Button), override `createNonStateDevices()`.
 4. Add attribute entries to `src/lib/stateAttr.ts`.
 
+The client library decodes date, time, datetime, valve, event and update messages but has no entity classes for them.
+`registerExtraEntities()` (`src/lib/extraEntities.ts`) adds them to the `Entities` list of the library before the first
+client is created. States and commands of these types are defined there, `main.ts` only calls `extraEntityStates()` and
+`extraEntityCommand()`. Commands are sent as protobuf messages (`connection.sendMessage(new pb.…)`).
+
 ## Developer Workflow
 
 ```bash
@@ -92,7 +98,7 @@ npm run test:integration                      # starts the adapter in a test ioB
 
 > `npm run lint` locally does NOT enforce `--max-warnings 0` but CI does — always run the eslint command above directly.
 
-Unit tests live next to the code they test as `src/**/*.test.ts` (e.g. `src/lib/dashboardApi.test.ts`) and run via `npm run test:unit`. The integration test suite lives in `test/integrationTests/` (index, dashboard_tests, docker_dashboard_tests, version_fetch_tests, version_migration_tests, e2e_device_tests, known_device_tests, settings_cleanup_tests, ble_forwarding_tests, ble_gatt_tests, camera_tests) and is imported by `test/integration.js`.
+Unit tests live next to the code they test as `src/**/*.test.ts` (e.g. `src/lib/dashboardApi.test.ts`) and run via `npm run test:unit`. The integration test suite lives in `test/integrationTests/` (index, dashboard_tests, docker_dashboard_tests, version_fetch_tests, version_migration_tests, e2e_device_tests, known_device_tests, settings_cleanup_tests, ble_forwarding_tests, ble_gatt_tests, camera_tests, extra_entities_tests) and is imported by `test/integration.js`.
 
 ### End-to-end test with a real ESPHome device
 
