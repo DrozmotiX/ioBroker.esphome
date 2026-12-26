@@ -19,7 +19,7 @@ Single-file adapter (`src/main.ts`, ~2700 lines) extending `@iobroker/adapter-co
 | `src/lib/dashboardRequirements.ts` | Python requirements of the dashboard (ESPHome, Pillow, ESPHome Device Builder)     |
 | `src/lib/deviceManagement.ts`      | ioBroker device manager (`@iobroker/dm-utils`): list / add / edit / delete devices |
 | `src/lib/discoveryOptions.ts`      | Options of the MDNS discovery for the listening address (IPv4 or IPv6 interface)   |
-| `src/lib/bleForwarder.ts`          | Forwards the BLE advertisements of Bluetooth proxies to ioBroker.ble2              |
+| `src/lib/bleForwarder.ts`          | Forwards BLE advertisements of Bluetooth proxies to ble-gateway or ble2            |
 | `src/lib/bleGattBridge.ts`         | Connections to BLE devices through Bluetooth proxies for ioBroker.ble2 (`gatt:*`)  |
 
 **Two optional subsystems run in-process alongside device connections:**
@@ -155,15 +155,20 @@ texts of `src/i18n` with their `%s` values in `args`; a unit test checks every s
 ## Bluetooth proxies (BLE forwarding)
 
 `BleForwarder` (`src/lib/bleForwarder.ts`) delivers the advertisements devices with `bluetooth_proxy` receive to
-ioBroker.ble2 over its gateway interface "ble-gateway/1" (types in `src/lib/gateway-protocol.ts` of ioBroker.ble2):
-`sendTo('ble2.0', 'gateway:advertisements', { gatewayId, items: [{ address, addressType, rssi, data }] })`, no callback.
-Enabled by the setting `bleForwardInstance` (`"ble2.0"`, empty = off, `bleTargetInstance()`; `ble.N` is still accepted).
+ioBroker.ble-gateway or ioBroker.ble2:
+`sendTo('ble-gateway.0', 'gateway:advertisements', { gatewayId, items: [{ address, addressType, rssi, data }] })`, no
+callback. The message is the same for every target (agreed in ioBroker/ioBroker.ble-gateway#72), do not add a way of its
+own for one of them. Only the answers differ, and they are not used. Enabled by the setting `bleForwardInstance`
+(`"ble-gateway.0"` or `"ble2.0"`, empty = off, `bleTargetInstance()`; `ble.N` is still accepted).
+ioBroker.ble-gateway distributes the advertisements to adapters that decode them (ioBroker.ble); it takes only
+advertisements, `BleGattBridge` is inactive with it. ioBroker.ble2 decodes them itself; its gateway interface
+"ble-gateway/1" (types in `src/lib/gateway-protocol.ts` there) also has the GATT commands below.
 Beta: the setting and its header have `expertMode: true` in `jsonConfig.json5` until the feature is tested with real
 hardware; the docs say it is only visible in expert mode.
 
-- The dependency points one way: this adapter knows ioBroker.ble2, not the other way round. It passes the raw payload
+- The dependency points one way: this adapter knows its targets, not the other way round. It passes the raw payload
   (`data`, base64) on without parsing it; decoding, deduplication across proxies and "which devices are recorded" are
-  ioBroker.ble2's business. Do not add Bluetooth knowledge here.
+  the business of the receiving adapters. Do not add Bluetooth knowledge here.
 - `attach()` after `new Client()`, `initialized()` in the `initialized` event (subscribes with
   `connection.subscribeBluetoothAdvertisementService()`, every time: the subscription ends with the connection),
   `disconnected()` / `detach()` / `stop()` on disconnect, device removal and unload.
@@ -177,7 +182,7 @@ hardware; the docs say it is only visible in expert mode.
   `<name>-<host>` (a host of more than 24 characters as a 12 character hash; the name is cut so the suffix stays within
   64 characters, with `-2`, `-3`, ... if that is taken too) and
   a warning, so two proxies never share a gateway. An empty batch announces a proxy and is
-  repeated after 30 s without a message, checked every 10 s, so never more than 40 s pass: ioBroker.ble2 takes a
+  repeated after 30 s without a message, checked every 10 s, so never more than 40 s pass: the targets take a
   gateway offline after 60 s of silence.
 - Tests: `src/lib/bleForwarder.test.ts` builds the messages with the protobuf classes of the library.
   `test/integrationTests/ble_forwarding_tests.js` runs the adapter against `fakeBluetoothProxy.js` (plaintext native
@@ -189,6 +194,8 @@ hardware; the docs say it is only visible in expert mode.
 flags have bit 1 (active connections). The binding specification is `docs/spec-phase-2-gatt.md` in the ioBroker.ble2
 repository (`SimonFischer04/ioBroker.ble2`), part C is this adapter.
 
+- With `ble-gateway.N` as target it is inactive: the getter `target` of the bridge is null then, so nothing is announced,
+  watched or asked, and every `gatt:*` command is refused. ioBroker.ble-gateway does not know `gateway:announce` yet.
 - It uses the proxies `BleForwarder` subscribed (`listGateways()`, `findGateway()`), same target instance. It
   announces them with `gateway:announce` (with callback, payload `{ protocol, gateways }`, each gateway with
   `gatewayId`, `connect`, `freeSlots`, `slotLimit`) every 30 s and whenever the free slots change
