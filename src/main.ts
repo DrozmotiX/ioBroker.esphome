@@ -94,6 +94,26 @@ function entityDetails(host: string, key: string | number): EntityDetails {
     return (clientDetails[host] as unknown as Record<string, EntityDetails>)[key];
 }
 
+/**
+ * Disconnect a client for good. Its connection then drops all listeners, also the one for errors of the socket, but
+ * answers it still waits for and the last write can fail afterwards. Without a listener such an error ends the adapter.
+ *
+ * @param client - Client of the device, null when it was never connected
+ */
+function disconnectClient(client: Client | null | undefined): void {
+    if (!client) {
+        return;
+    }
+    try {
+        client.disconnect();
+    } finally {
+        const { connection } = client;
+        for (const emitter of [connection, connection.frameHelper, connection.frameHelper?.socket]) {
+            emitter?.on('error', () => {});
+        }
+    }
+}
+
 // ColorCapability bits from ESPHome's api.proto. A light's supported_color_modes is a list of
 // ColorMode values, and every ColorMode is an OR of these bits - for example RGB = 35 is
 // ON_OFF | BRIGHTNESS | RGB. A capability is therefore tested with a bitwise AND.
@@ -424,6 +444,11 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
             clientDetails[host].client = new Client(clientSettings);
             let unreadableFrameLogged = false;
 
+            // Handlers wait for the database, and requests of the client can still fail after its disconnect. The
+            // device may be removed or added again meanwhile, its old client must not touch the new details.
+            const device = clientDetails[host];
+            const isCurrentDevice = (): boolean => clientDetails[host] === device;
+
             // Listen for the BLE advertisements a Bluetooth proxy receives (if they are forwarded)
             this.bleForwarder.attach(host, clientDetails[host].client);
 
@@ -449,6 +474,9 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
             });
 
             clientDetails[host].client.on('disconnected', async () => {
+                if (!isCurrentDevice()) {
+                    return;
+                }
                 try {
                     this.bleForwarder.disconnected(host);
                     this.bleGattBridge.disconnected(host);
@@ -494,11 +522,17 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
             });
 
             clientDetails[host].client.on('initialized', async () => {
+                if (!isCurrentDevice()) {
+                    return;
+                }
                 this.log.info(`ESPHome  client ${clientDetails[host].deviceFriendlyName} on ip ${host} initialized`);
                 clientDetails[host].initialized = true;
                 clientDetails[host].connectStatus = 'initialized';
 
                 await this.updateConnectionStatus(host, true, false, 'initialized', false);
+                if (!isCurrentDevice()) {
+                    return;
+                }
 
                 // A Bluetooth proxy is asked for its advertisements with every new connection
                 this.bleForwarder.initialized(host, clientDetails[host].deviceInfo);
@@ -524,6 +558,9 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
 
             // Handle device information when connected or information updated
             clientDetails[host].client.on('deviceInfo', async deviceInfo => {
+                if (!isCurrentDevice()) {
+                    return;
+                }
                 try {
                     this.log.info(`ESPHome Device info received for ${deviceInfo.name}`);
                     this.log.debug(`DeviceData: ${JSON.stringify(deviceInfo)}`);
@@ -566,6 +603,10 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                         },
                     });
 
+                    if (!isCurrentDevice()) {
+                        return;
+                    }
+
                     // Create info channel explicitly with proper type
                     await this.extendObjectAsync(`${deviceName}.info`, {
                         type: 'channel',
@@ -574,6 +615,10 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                         },
                         native: {},
                     });
+
+                    if (!isCurrentDevice()) {
+                        return;
+                    }
 
                     // Store channel in device memory
                     if (
@@ -744,11 +789,21 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
 
                     // Listen to state changes and write values to states (create state if not yet exists)
                     entity.on(`state`, async state => {
+                        // The descriptors are dropped as soon as the connection is lost, see 'disconnected'
+                        const isCurrentEntity = (): boolean =>
+                            isCurrentDevice() && entityDetails(host, entity.id) === details;
+                        if (!isCurrentEntity()) {
+                            return;
+                        }
                         if (details.type === 'Switch' && typeof state.state === 'boolean') {
                             details.reportedSwitchState = state.state;
                         }
                         clientDetails[host].connectStatus = 'connected';
                         await this.updateConnectionStatus(host, true, false, 'connected', false);
+                        if (!isCurrentEntity()) {
+                            this.log.debug(`Connection to ${host} lost while processing a state of ${entity.name}`);
+                            return;
+                        }
                         this.log.debug(`StateData: ${JSON.stringify(state)}`);
                         try {
                             this.log.debug(`[entityStateConfig] ${JSON.stringify(entityDetails(host, entity.id))}`);
@@ -774,6 +829,9 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                                         `%`,
                                         true,
                                     );
+                                    if (!isCurrentEntity()) {
+                                        break;
+                                    }
                                     await this.stateSetCreate(
                                         `${clientDetails[host].deviceName}.${entity.type}.${entity.id}.tilt`,
                                         `Tilt`,
@@ -781,6 +839,9 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                                         `%`,
                                         true,
                                     );
+                                    if (!isCurrentEntity()) {
+                                        break;
+                                    }
                                     await this.stateSetCreate(
                                         `${clientDetails[host].deviceName}.${entity.type}.${entity.id}.stop`,
                                         `Stop`,
@@ -897,6 +958,10 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
 
             // Connection data handler
             clientDetails[host].client.on('error', async error => {
+                if (!isCurrentDevice()) {
+                    this.log.debug(`Error of a closed connection to ${host}: ${error}`);
+                    return;
+                }
                 try {
                     // English text, translated by the device manager when it shows it (src/i18n), %s is the host
                     let optimisedError = error.message;
@@ -1055,9 +1120,17 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
      */
     async handleStateArrays(host: string, entity: Entity, state: EntityState): Promise<void> {
         try {
-            entityDetails(host, entity.id).states = state;
+            const details = entityDetails(host, entity.id);
+            const deviceName = clientDetails[host].deviceName;
+            // The descriptor is dropped when the connection is lost or the device is removed while a state is written
+            const isCurrentEntity = (): boolean =>
+                clientDetails[host] !== undefined && entityDetails(host, entity.id) === details;
+            details.states = state;
 
-            for (const stateName in entityDetails(host, entity.id).states) {
+            for (const stateName in details.states) {
+                if (!isCurrentEntity()) {
+                    return;
+                }
                 let unit = '';
                 let writable = true;
                 let writeValue = state[stateName];
@@ -1096,15 +1169,12 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                     case 'currentTemperature':
                         unit = `°C`;
                         writable = false;
-                        entityDetails(host, entity.id).states!.currentTemperature = this.modify(
-                            'round(2)',
-                            state[stateName],
-                        );
+                        details.states.currentTemperature = this.modify('round(2)', state[stateName]);
                         break;
 
                     case 'oscillating': // Sensor type = Fan
                         // Check if entity supports oscillation
-                        if (!entityDetails(host, entity.id).config.supportsOscillation) {
+                        if (!details.config.supportsOscillation) {
                             writable = false;
                         }
                         break;
@@ -1117,8 +1187,7 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                         // Sensor type = Fan
                         // Check if entity supports speed levels, ESPHome renamed supportedSpeedLevels to supportedSpeedCount
                         const supportedSpeedLevels =
-                            entityDetails(host, entity.id).config.supportedSpeedCount ??
-                            entityDetails(host, entity.id).config.supportedSpeedLevels;
+                            details.config.supportedSpeedCount ?? details.config.supportedSpeedLevels;
                         if (
                             supportedSpeedLevels === null ||
                             supportedSpeedLevels === undefined ||
@@ -1131,7 +1200,7 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
 
                     case 'direction': // Sensor type = Fan
                         // Check if entity supports direction
-                        if (!entityDetails(host, entity.id).config.supportsDirection) {
+                        if (!details.config.supportsDirection) {
                             writable = false;
                         }
                         break;
@@ -1160,21 +1229,21 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                     writeValue = Math.round(state[stateName] * 100 * 2.55);
 
                     // Create transitionLength state only ones
-                    if (entityDetails(host, entity.id).states!.transitionLength == null) {
+                    if (details.states.transitionLength == null) {
                         // Check if state already exists
                         let transitionLength;
                         try {
                             // Try  to get current state
                             transitionLength = await this.getStateAsync(
-                                `${clientDetails[host].deviceName}.${entity.type}.${entity.id}.transitionLength`,
+                                `${deviceName}.${entity.type}.${entity.id}.transitionLength`,
                             );
 
                             // Check if state contains value
                             if (transitionLength) {
-                                entityDetails(host, entity.id).states!.transitionLength = transitionLength.val;
+                                details.states.transitionLength = transitionLength.val;
                                 // Run create state routine to ensure state is cached in memory
                                 await this.stateSetCreate(
-                                    `${clientDetails[host].deviceName}.${entity.type}.${entity.id}.transitionLength`,
+                                    `${deviceName}.${entity.type}.${entity.id}.transitionLength`,
                                     `${stateName} of ${entity.config.name}`,
                                     transitionLength.val,
                                     `ms`,
@@ -1183,33 +1252,33 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                             } else {
                                 // Else create it
                                 await this.stateSetCreate(
-                                    `${clientDetails[host].deviceName}.${entity.type}.${entity.id}.transitionLength`,
+                                    `${deviceName}.${entity.type}.${entity.id}.transitionLength`,
                                     `${stateName} of ${entity.config.name}`,
                                     0,
                                     `ms`,
                                     writable,
                                 );
-                                entityDetails(host, entity.id).states!.transitionLength = 0;
+                                details.states.transitionLength = 0;
                             }
                         } catch {
                             // Else create it
                             await this.stateSetCreate(
-                                `${clientDetails[host].deviceName}.${entity.type}.${entity.id}.transitionLength`,
+                                `${deviceName}.${entity.type}.${entity.id}.transitionLength`,
                                 `${stateName} of ${entity.config.name}`,
                                 0,
                                 `ms`,
                                 writable,
                             );
-                            entityDetails(host, entity.id).states!.transitionLength = 0;
+                            details.states.transitionLength = 0;
                         }
                     }
 
                     // Create rgbAutoWhite state only once for lights with a dedicated white channel
-                    if (stateName === 'white' && entityDetails(host, entity.id).rgbAutoWhite === undefined) {
+                    if (stateName === 'white' && details.rgbAutoWhite === undefined) {
                         let rgbAutoWhiteVal = false;
                         try {
                             const existing = await this.getStateAsync(
-                                `${clientDetails[host].deviceName}.${entity.type}.${entity.id}.config.rgbAutoWhite`,
+                                `${deviceName}.${entity.type}.${entity.id}.config.rgbAutoWhite`,
                             );
                             if (existing != null) {
                                 rgbAutoWhiteVal = !!existing.val;
@@ -1217,18 +1286,15 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                         } catch (e) {
                             this.log.debug(`[handleStateArrays] Could not read rgbAutoWhite state: ${String(e)}`);
                         }
-                        entityDetails(host, entity.id).rgbAutoWhite = rgbAutoWhiteVal;
+                        details.rgbAutoWhite = rgbAutoWhiteVal;
                         // Ensure config channel exists before creating the state inside it
-                        await this.extendObjectAsync(
-                            `${clientDetails[host].deviceName}.${entity.type}.${entity.id}.config`,
-                            {
-                                type: 'channel',
-                                common: { name: 'Configuration data' },
-                                native: {},
-                            },
-                        );
+                        await this.extendObjectAsync(`${deviceName}.${entity.type}.${entity.id}.config`, {
+                            type: 'channel',
+                            common: { name: 'Configuration data' },
+                            native: {},
+                        });
                         await this.stateSetCreate(
-                            `${clientDetails[host].deviceName}.${entity.type}.${entity.id}.config.rgbAutoWhite`,
+                            `${deviceName}.${entity.type}.${entity.id}.config.rgbAutoWhite`,
                             'rgbAutoWhite',
                             rgbAutoWhiteVal,
                             '',
@@ -1239,7 +1305,7 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
 
                 if (stateName !== 'key') {
                     await this.stateSetCreate(
-                        `${clientDetails[host].deviceName}.${entity.type}.${entity.id}.${stateName}`,
+                        `${deviceName}.${entity.type}.${entity.id}.${stateName}`,
                         `${stateName} of ${entity.config.name}`,
                         writeValue,
                         unit,
@@ -1251,17 +1317,18 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
 
             // Convert RGB to HEX and write to state
             if (
-                entityDetails(host, entity.id).states!.red != null &&
-                entityDetails(host, entity.id).states!.blue != null &&
-                entityDetails(host, entity.id).states!.green != null
+                isCurrentEntity() &&
+                details.states.red != null &&
+                details.states.blue != null &&
+                details.states.green != null
             ) {
                 const hexValue = this.rgbToHex(
-                    Math.round(entityDetails(host, entity.id).states!.red * 100 * 2.55),
-                    Math.round(entityDetails(host, entity.id).states!.green * 100 * 2.55),
-                    Math.round(entityDetails(host, entity.id).states!.blue * 100 * 2.55),
+                    Math.round(details.states.red * 100 * 2.55),
+                    Math.round(details.states.green * 100 * 2.55),
+                    Math.round(details.states.blue * 100 * 2.55),
                 );
                 await this.stateSetCreate(
-                    `${clientDetails[host].deviceName}.${entity.type}.${entity.id}.colorHEX`,
+                    `${deviceName}.${entity.type}.${entity.id}.colorHEX`,
                     `ColorHEX of ${entity.config.name}`,
                     hexValue,
                     '',
@@ -1541,7 +1608,7 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                 }
 
                 try {
-                    clientDetails[device].client!.disconnect();
+                    disconnectClient(clientDetails[device].client);
                 } catch (e) {
                     this.log.debug(`[onUnload] ${JSON.stringify(e)}`);
                 }
@@ -1721,7 +1788,7 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
             this.offlineNotifications.forget(ip);
             // Ensure all existing connections are closed, will trigger disconnect event to clean-up memory attributes
             try {
-                clientDetails[ip].client!.disconnect();
+                disconnectClient(clientDetails[ip].client);
             } catch {
                 // There was no connection in memory
             }
@@ -1749,7 +1816,11 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
         }
         this.offlineNotifications.forget(ip);
         // Ensure all existing connections are closed, will trigger disconnect event to clean-up memory attributes
-        clientDetails[ip].client?.disconnect();
+        disconnectClient(clientDetails[ip].client);
+        // Clean-up of the objects or a pending reconnect of addOrUpdateDevice(), which would add the device again
+        if (resetTimers[ip]) {
+            resetTimers[ip] = this.clearTimeout(resetTimers[ip]);
+        }
         // Try to delete Device Object including all underlying states
         try {
             const deviceName = clientDetails[ip].deviceName;
@@ -2187,18 +2258,18 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
 
     async objectCleanup(ip: string): Promise<void> {
         try {
-            this.log.debug(
-                `[objectCleanup] Starting channel and state cleanup for ${clientDetails[ip].deviceFriendlyName} | ${ip}`,
-            );
-
+            const device = clientDetails[ip];
             // Cancel cleanup operation in case device is not connected anymore or already deleted
-            if (clientDetails[ip] && (clientDetails[ip].connectionError || !clientDetails[ip].connected)) {
+            if (!device || device.connectionError || !device.connected) {
                 return;
             }
+            this.log.debug(
+                `[objectCleanup] Starting channel and state cleanup for ${device.deviceFriendlyName} | ${ip}`,
+            );
 
             // Set parameters for object view to only include objects within adapter namespace
             const params = {
-                startkey: `${this.namespace}.${clientDetails[ip].deviceName}.`,
+                startkey: `${this.namespace}.${device.deviceName}.`,
                 endkey: `${this.namespace}.\u9999`,
             };
 
@@ -2208,8 +2279,8 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
             // eslint-disable-next-line @typescript-eslint/no-for-in-array -- for...in kept: it also tolerates a missing (undefined) value
             for (const currDevice in _channels.rows) {
                 if (
-                    !clientDetails[ip].adapterObjects.channels.includes(_channels.rows[currDevice].id) &&
-                    _channels.rows[currDevice].id.split('.')[2] === clientDetails[ip].deviceName
+                    !device.adapterObjects.channels.includes(_channels.rows[currDevice].id) &&
+                    _channels.rows[currDevice].id.split('.')[2] === device.deviceName
                 ) {
                     this.log.debug(`[objectCleanup] Unknown Channel found, delete ${_channels.rows[currDevice].id}`);
                     await this.delObjectAsync(_channels.rows[currDevice].id, {
