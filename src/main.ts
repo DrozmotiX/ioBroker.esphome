@@ -300,7 +300,7 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
             // Get connection data of known devices and to connect
             // eslint-disable-next-line @typescript-eslint/no-for-in-array -- for...in kept: it also tolerates a missing (undefined) value
             for (const i in knownDevices) {
-                const deviceDetails = knownDevices[i].native;
+                const { native: deviceDetails, common } = knownDevices[i];
 
                 // Create a memory object and store mandatory connection data
                 clientDetails[deviceDetails.ip] = new ClientDetails();
@@ -318,6 +318,9 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                         : null,
                     deviceDetails.encryptionKeyUsed ? deviceDetails.encryptionKey : null,
                 );
+                // The device object stores the last friendly_name in its description.
+                clientDetails[deviceDetails.ip].friendlyName =
+                    typeof common.desc === 'string' ? common.desc : undefined;
 
                 // Start connection to this device
                 this.connectDevices(deviceDetails.ip);
@@ -571,6 +574,7 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                     clientDetails[host].mac = deviceInfo.macAddress;
                     clientDetails[host].deviceName = deviceName;
                     clientDetails[host].deviceFriendlyName = deviceInfo.name;
+                    clientDetails[host].friendlyName = deviceInfo.friendlyName;
                     clientDetails[host].deviceInfo = deviceInfo;
                     // Announced again with the entities, the firmware may have changed
                     clientDetails[host].rssiEntityId = null;
