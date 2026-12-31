@@ -143,7 +143,7 @@ If you like my work, please consider a personal donation
 
 MIT License
 
-Copyright (c) 2023-2026 DutchmanNL <rdrozda86@gmail.com>
+Copyright (c) 2023-2027 DutchmanNL <rdrozda86@gmail.com>
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
