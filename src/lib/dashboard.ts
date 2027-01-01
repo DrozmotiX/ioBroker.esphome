@@ -286,6 +286,12 @@ class Dashboard {
     private startLogChanged = false;
     /** Available versions and the verified one, shared by the start and the version dropDowns */
     private readonly versionManager: VersionManager;
+    /** autopy installs the Python environment right now, it must not be removed meanwhile */
+    private installingPython = false;
+    /** Share in-flight and completed version lookups between startup and Admin requests. */
+    private dashboardVersions?: Promise<string[]>;
+    private pillowVersions?: Promise<string[]>;
+    private deviceBuilderVersions?: Promise<string[]>;
 
     /**
      * Constructor for Dashboard
@@ -626,6 +632,7 @@ class Dashboard {
                         // has to be installed (e.g. another ESPHome version), pip may also upgrade the
                         // installed packages, otherwise it keeps the Device Builder installed for the
                         // previous ESPHome version.
+                        this.installingPython = true;
                         python = await getVenv({
                             name: VENV_NAME,
                             // An environment with another Python version is created again by autopy
@@ -638,6 +645,8 @@ class Dashboard {
                         this.log.error(`Fatal error starting ESPHomeDashboard | ${String(error)} | ${stack}`);
                         await this.setStatus('failed');
                         return;
+                    } finally {
+                        this.installingPython = false;
                     }
 
                     const port = String(this.adapter.config.ESPHomeDashboardPort);
@@ -1075,23 +1084,38 @@ class Dashboard {
         }
     }
 
+    /** Let autopy delete its virtual environment */
+    private async removePythonEnvironment(): Promise<void> {
+        const { removeVenv } = await import('autopy');
+        await removeVenv(VENV_NAME);
+    }
+
     /**
      * Remove the Python virtual environment of the dashboard (ESPHome, ESPHome Device Builder, Pillow and their
      * dependencies). autopy creates it again on the next start of the dashboard. The Python downloaded by autopy is
      * kept. autopy decides where it stores the environment, the location depends on the platform.
+     *
+     * @returns why the environment was not removed (already logged), undefined when it was
      */
-    async resetPythonEnvironment(): Promise<void> {
+    async resetPythonEnvironment(): Promise<string | undefined> {
+        if (this.installingPython) {
+            const reason = 'The Python environment is being installed right now, try again when that is finished';
+            this.log.warn(reason);
+            return reason;
+        }
         try {
             this.log.info('Removing the Python environment of the ESPHome Dashboard');
-            const { removeVenv } = await import('autopy');
-            await removeVenv(VENV_NAME);
+            await this.removePythonEnvironment();
             this.log.info(
                 'Python environment of the ESPHome Dashboard removed, restart the adapter to install it again',
             );
+            return undefined;
         } catch (error) {
-            const reason = error instanceof Error && error.message ? error.message : String(error);
-            this.log.error(`Error removing the Python environment of the ESPHome Dashboard: ${reason}`);
-            throw error;
+            // Usually missing permissions on the files, nothing to report to Sentry
+            const cause = error instanceof Error && error.message ? error.message : String(error);
+            const reason = `Error removing the Python environment of the ESPHome Dashboard: ${cause}`;
+            this.log.error(reason);
+            return reason;
         }
     }
 

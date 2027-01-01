@@ -1744,11 +1744,12 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
                 // Handle resetting the Python environment of the dashboard
                 case 'clearAutopyCache':
                     {
-                        await this.dashboard.resetPythonEnvironment();
+                        // Answered in any case, the button in admin waits for it
+                        const error = await this.dashboard.resetPythonEnvironment();
                         this.sendTo(
                             obj.from,
                             obj.command,
-                            { success: true, message: 'Python environment removed' },
+                            error ? { error } : { success: true, message: 'Python environment removed' },
                             obj.callback,
                         );
                     }
