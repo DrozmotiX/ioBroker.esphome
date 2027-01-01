@@ -17,6 +17,7 @@ Installing ESPHome and connecting the first device.
 ## [How do I add my first ESPHome device?](03.erstes-geraet.md)
 
 - [How do I add an ESPHome device in the adapter?](03.erstes-geraet.md#add-esphome-device-adapter)
+- [What does a complete ESPHome device configuration look like?](03.erstes-geraet.md#example-device-yaml)
 - [Where do I enter the API password and does it still work with ESPHome 2026.1?](03.erstes-geraet.md#api-password-still-work-esphome)
 - [Why is my encryption key not accepted?](03.erstes-geraet.md#encryption-key-not-accepted)
 - [Why are no datapoints shown in the object tree although the device runs?](03.erstes-geraet.md#no-datapoints-shown-object-tree)

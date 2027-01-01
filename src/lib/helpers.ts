@@ -35,6 +35,8 @@ class ClientDetails extends DeviceInfo {
     declare apiPassword?: string | null;
     declare encryptionKey?: string | null;
     declare encryptionKeyUsed?: boolean;
+    /** ESPHome friendly_name, kept while the device is offline for the device manager */
+    friendlyName?: string;
 
     /**
      * Store mandatory connection details

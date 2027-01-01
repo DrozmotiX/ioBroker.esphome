@@ -206,7 +206,7 @@ export default class EsphomeDeviceManagement extends DeviceManagement<EsphomeAda
 
         const info = device.deviceInfo;
         return this.details(ip, {
-            name: ['Name', initialized(device.deviceFriendlyName)],
+            name: ['Name', displayName(device)],
             ip: ['IP address or host name', ip],
             mac: ['MAC address', initialized(device.mac)],
             connectionStatus: ['Connection status', device.connectStatus],
@@ -297,7 +297,7 @@ export default class EsphomeDeviceManagement extends DeviceManagement<EsphomeAda
         return {
             id: ip,
             identifier: ip,
-            name: initialized(device.deviceFriendlyName) ?? ip,
+            name: displayName(device) ?? ip,
             manufacturer: device.deviceInfo?.manufacturer || undefined,
             model: device.deviceInfo?.model || undefined,
             status,
@@ -553,6 +553,15 @@ export default class EsphomeDeviceManagement extends DeviceManagement<EsphomeAda
     private decrypt(value: string): string {
         return this.adapter.decrypt(value);
     }
+}
+
+/**
+ * Name shown for an added device in the device manager.
+ *
+ * @param device - Stored or live device information
+ */
+function displayName(device: ClientDetails): string | undefined {
+    return device.friendlyName?.trim() || initialized(device.deviceFriendlyName);
 }
 
 /**

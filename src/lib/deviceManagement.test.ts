@@ -229,6 +229,22 @@ describe('Device Management', () => {
             expect(entry.status).to.equal('disconnected');
         });
 
+        it('prefers the friendly name in the card and the details and falls back when blank', async () => {
+            const { adapter, known } = createAdapter();
+            const ip = '192.168.0.10';
+            const device = knownDevice(ip);
+            known[ip] = device;
+            device.friendlyName = 'Kitchen light';
+            const dm = new TestDeviceManagement(adapter);
+
+            expect((await dm.load())[0].name).to.equal('Kitchen light');
+            expect(await dm.detailsOf(ip)).to.have.nested.property('data.name', 'Kitchen light');
+
+            device.friendlyName = '  ';
+            expect((await dm.load())[0].name).to.equal('kitchen');
+            expect(await dm.detailsOf(ip)).to.have.nested.property('data.name', 'kitchen');
+        });
+
         it('offers the web server of the device when it has one', async () => {
             const { adapter, known } = createAdapter();
             known['192.168.0.10'] = knownDevice('192.168.0.10');

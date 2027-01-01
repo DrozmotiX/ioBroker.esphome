@@ -17,6 +17,7 @@ ESPHome installieren und das erste Gerät verbinden.
 ## [Wie füge ich mein erstes ESPHome-Gerät hinzu?](03.erstes-geraet.md)
 
 - [Wie füge ich ein ESPHome-Gerät im Adapter hinzu?](03.erstes-geraet.md#add-esphome-device-adapter)
+- [Wie sieht eine vollständige ESPHome-Gerätekonfiguration aus?](03.erstes-geraet.md#example-device-yaml)
 - [Wo trage ich das API-Passwort ein und gilt es noch mit ESPHome 2026.1?](03.erstes-geraet.md#api-password-still-work-esphome)
 - [Warum wird mein Verschlüsselungsschlüssel nicht akzeptiert?](03.erstes-geraet.md#encryption-key-not-accepted)
 - [Warum erscheinen keine Datenpunkte im Objektbaum, obwohl das Gerät läuft?](03.erstes-geraet.md#no-datapoints-shown-object-tree)

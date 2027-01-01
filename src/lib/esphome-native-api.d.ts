@@ -49,7 +49,7 @@ declare module '@2colors/esphome-native-api' {
          * Reads and writes the frames of the API (lib/utils/frameHelper.js). Emits every message of the device
          * as 'message', as received and before the library maps it to the objects of its own events.
          */
-        frameHelper: EventEmitter;
+        frameHelper: EventEmitter & { socket: EventEmitter };
         /** Sends a message of the native API to the device, built with the classes of lib/utils/messages */
         sendMessage(message: unknown): void;
     }

@@ -3,13 +3,13 @@
  *
  * Devices with the bluetooth_proxy component receive the advertisements of BLE devices around them. With
  * "Forward BLE advertisements to" set, the adapter asks them for these advertisements and delivers them to
- * the ioBroker.ble adapter over its gateway interface (src/lib/bleForwarder.ts):
+ * ioBroker.ble-gateway or ioBroker.ble2 (src/lib/bleForwarder.ts), with the same message for both:
  *
- *   sendTo('ble.0', 'gateway:advertisements', { gatewayId, items: [{ address, addressType, rssi, data }] })
+ *   sendTo('ble-gateway.0', 'gateway:advertisements', { gatewayId, items: [{ address, addressType, rssi, data }] })
  *
  * The suite runs the adapter against a fake Bluetooth proxy (fakeBluetoothProxy.js, real API protocol on
- * 127.0.0.1:6053) and takes the place of ioBroker.ble by reading the messages sent to "ble.0". It checks the
- * whole way: subscription at the device, batching, the payload arriving unchanged, a reconnect and the stop.
+ * 127.0.0.1:6053) and takes the place of the receiving adapter by reading the messages sent to its instance. It
+ * checks the whole way: subscription at the device, batching, the payload arriving unchanged, a reconnect and the stop.
  * No Python and no hardware are needed, so it runs in the regular CI matrix.
  */
 
@@ -24,6 +24,7 @@ const PROXY_HOST = '127.0.0.1';
 const ONLINE_STATE = `${NAMESPACE}.${PROXY_ID}.info._online`;
 
 const BLE_INSTANCE = 'ble.0';
+const BLE_GATEWAY_INSTANCE = 'ble-gateway.0';
 
 /** Real payloads: a BTHome v2 thermometer (battery 100 %, 25.00 °C, 50.55 %) and a RuuviTag (data format 3) */
 const BTHOME_HEX = '0201060e16d2fc4000a5016402c40903bf13';
@@ -58,28 +59,32 @@ async function waitFor(check, description, timeoutMs = 20000) {
 }
 
 /**
- * Takes the place of ioBroker.ble: collects the messages the adapter sends to its instance
+ * Takes the place of the receiving adapter: collects the messages the adapter sends to its instance
  */
 class BleInbox {
     /**
      * @param {object} harness - Integration test harness
+     * @param {string} [instance] - The receiving instance
      */
-    constructor(harness) {
+    constructor(harness, instance = BLE_INSTANCE) {
         /** "gateway:advertisements" messages in the order they arrived: { command, message, from, callback } */
         this.messages = [];
+        /** Commands of all other messages */
+        this.otherCommands = [];
         this.harness = harness;
         this.onStateChange = (id, message) => {
-            // Bluetooth proxies that can connect are also announced with "gateway:announce" (ble_gatt_tests.js)
-            if (
-                id === `messagebox.system.adapter.${BLE_INSTANCE}` &&
-                message &&
-                message.command === 'gateway:advertisements'
-            ) {
+            if (id !== `messagebox.system.adapter.${instance}` || !message) {
+                return;
+            }
+            if (message.command === 'gateway:advertisements') {
                 this.messages.push(message);
+            } else {
+                // Bluetooth proxies that can connect are also announced with "gateway:announce" (ble_gatt_tests.js)
+                this.otherCommands.push(message.command);
             }
         };
         harness.on('stateChange', this.onStateChange);
-        harness.dbConnection.subscribeMessage(`system.adapter.${BLE_INSTANCE}`);
+        harness.dbConnection.subscribeMessage(`system.adapter.${instance}`);
     }
 
     /** Stops collecting */
@@ -277,6 +282,66 @@ exports.runTests = function (suite) {
         });
     });
 
+    suite('BLE forwarding - ioBroker.ble-gateway as target', getHarness => {
+        let harness;
+        let proxy;
+        let inbox;
+
+        before(async function () {
+            this.timeout(60000);
+            harness = getHarness();
+            // Can connect to BLE devices, which is not used with ioBroker.ble-gateway
+            proxy = new FakeBluetoothProxy({ name: PROXY_NAME, mac: PROXY_MAC });
+            await proxy.start();
+
+            await prepareInstance(harness, { bleForwardInstance: BLE_GATEWAY_INSTANCE });
+            inbox = new BleInbox(harness, BLE_GATEWAY_INSTANCE);
+            await harness.startAdapterAndWait();
+        });
+
+        after(async () => {
+            if (inbox) {
+                inbox.close();
+            }
+            if (harness && harness.isAdapterRunning()) {
+                await harness.stopAdapter();
+            }
+            if (proxy) {
+                await proxy.stop();
+            }
+        });
+
+        it('gets the proxy and its advertisements with the same message', async function () {
+            this.timeout(60000);
+
+            await waitForProxyOnline(harness);
+            const first = await waitFor(() => inbox.messages[0], 'the first message to ioBroker.ble-gateway');
+            expect(first.from).to.equal(`system.adapter.${NAMESPACE}`);
+            expect(first.message).to.deep.equal({ gatewayId: PROXY_NAME, items: [] });
+            expect(first.callback, 'callback of the message').to.not.be.ok;
+
+            proxy.sendAdvertisements([{ address: 0xa4c138123456, rssi: -67, addressType: 0, hex: BTHOME_HEX }]);
+            await waitFor(() => inbox.batches.length > 0, 'the advertisement to be delivered');
+            expect(inbox.batches[0]).to.deep.equal({
+                gatewayId: PROXY_NAME,
+                items: [
+                    {
+                        address: 'a4:c1:38:12:34:56',
+                        addressType: 'public',
+                        rssi: -67,
+                        data: Buffer.from(BTHOME_HEX, 'hex').toString('base64'),
+                    },
+                ],
+            });
+        });
+
+        it('is not offered connections to BLE devices', async function () {
+            this.timeout(60000);
+            await delay(1000);
+            expect(inbox.otherCommands).to.deep.equal([]);
+        });
+    });
+
     suite('BLE forwarding - not enabled', getHarness => {
         let harness;
         let proxy;
@@ -288,7 +353,7 @@ exports.runTests = function (suite) {
             proxy = new FakeBluetoothProxy({ name: PROXY_NAME, mac: PROXY_MAC });
             await proxy.start();
 
-            // The default: no instance of ioBroker.ble is selected
+            // The default: no instance is selected
             await prepareInstance(harness, { bleForwardInstance: '' });
             inbox = new BleInbox(harness);
             await harness.startAdapterAndWait();
