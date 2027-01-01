@@ -66,6 +66,8 @@ If you like my work, please consider a personal donation
 - (@DutchmanNL) **FIXED**: The adapter no longer crashes with a socket error (e.g. `write after end`) when it closes the connection to a device that is already going away
 - (@DutchmanNL) **FIXED**: A device removed within two seconds after its settings were changed is not added again
 - (@DutchmanNL) **FIXED**: The reconnect interval has one default of 30 seconds: the admin field, its help text and an empty field now match what new installations get (#579)
+- (@DutchmanNL) **CHANGED**: The ESPHome API library is used from its original package `@2colors/esphome-native-api` again, it contains the fixes of the temporary fork since 1.3.8
+- (@DutchmanNL) **FIXED**: The adapter no longer reads environment variables to fetch the ESPHome versions, for compact mode (#560)
 - (@DutchmanNL) **DOCS**: The user documentation (English and German) is linked from the README and the adapter information, and the log and dashboard pages describe the fixes above
 
 ### 2.0.0-beta.3 (2026-12-03)

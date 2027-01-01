@@ -60,11 +60,11 @@ export interface BleForwarderAdapter {
     /** Sends a message to another instance, no answer is awaited */
     sendTo(instance: string, command: string, message: GatewayAdvertisementsMessage): unknown;
     /** Timers managed by the adapter, js-controller clears them on unload */
-    setTimeout(callback: () => void, ms: number): unknown;
+    setTimeout: (callback: () => void, ms: number) => unknown;
     /** Counterpart of setTimeout() */
     clearTimeout(timer: any): void;
     /** Timers managed by the adapter, js-controller clears them on unload */
-    setInterval(callback: () => void, ms: number): unknown;
+    setInterval: (callback: () => void, ms: number) => unknown;
     /** Counterpart of setInterval() */
     clearInterval(timer: any): void;
 }

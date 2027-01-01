@@ -129,11 +129,11 @@ export interface BleGattBridgeAdapter {
         options?: { timeout?: number },
     ): unknown;
     /** Timers managed by the adapter, js-controller clears them on unload */
-    setTimeout(callback: () => void, ms: number): unknown;
+    setTimeout: (callback: () => void, ms: number) => unknown;
     /** Counterpart of setTimeout() */
     clearTimeout(timer: unknown): void;
     /** Timers managed by the adapter, js-controller clears them on unload */
-    setInterval(callback: () => void, ms: number): unknown;
+    setInterval: (callback: () => void, ms: number) => unknown;
     /** Counterpart of setInterval() */
     clearInterval(timer: unknown): void;
     /** Subscribes to states of other instances */

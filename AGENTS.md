@@ -248,7 +248,10 @@ repository (`SimonFischer04/ioBroker.ble2`), part C is this adapter.
 
 ## GITHUB_TOKEN Usage
 
-The adapter itself calls `https://api.github.com/repos/esphome/esphome/releases` at startup when the Dashboard is enabled. Set `GITHUB_TOKEN` in the environment (or CI `env:`) to avoid 60 req/h rate limits — both in CI jobs and locally when running integration tests.
+The adapter calls `https://api.github.com/repos/esphome/esphome/releases` at startup when the Dashboard is enabled,
+always anonymously (60 requests per hour and IP). It must not read `process.env` itself (repo checker E5049). For the
+integration tests, `test/integration.js` preloads `test/githubToken.js` into the adapter process, which adds
+`GITHUB_TOKEN` to these requests. Set it in the environment (or CI `env:`), in CI jobs and locally.
 
 ## ESPHome Dashboard Specifics
 
