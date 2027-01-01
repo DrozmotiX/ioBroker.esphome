@@ -31,6 +31,7 @@ This adapter uses the [esphome-native-api](https://github.com/twocolors/esphome-
 
 - [English documentation](docs/en/README.md)
 - [Deutsche Dokumentation](docs/de/README.md)
+- For developers and maintainers: [How the version catalog and "Latest verified" work](docs/en/05.hintergrund/03.versionskatalog.md) ([Deutsch](docs/de/05.hintergrund/03.versionskatalog.md))
 
 ## Support me
 
@@ -70,6 +71,9 @@ If you like my work, please consider a personal donation
 - (@DutchmanNL) **CHANGED**: The ESPHome API library is used from its original package `@2colors/esphome-native-api` again, it contains the fixes of the temporary fork since 1.3.8
 - (@DutchmanNL) **FIXED**: The adapter no longer reads environment variables to fetch the ESPHome versions, for compact mode (#560)
 - (@DutchmanNL) **DOCS**: The user documentation (English and German) is linked from the README and the adapter information, and the log and dashboard pages describe the fixes above
+- (@SimonFischer04) **NEW**: ESPHome Dashboard version "Latest verified", the newest ESPHome version that passed the automatic tests with this adapter. It is the default of new installations. Fixed versions and a deliberately selected "Always last available" stay as they are
+- (@SimonFischer04) **CHANGED**: "Always last available" installs the newest stable ESPHome version and no longer a beta
+- (@SimonFischer04) **ENHANCED**: The versions of ESPHome, Pillow, ESPHome Device Builder and the Docker image come from a version catalog on GitHub Pages instead of the GitHub API and PyPI. The lists are complete, are checked at most once a day ("Update version list" does it right away) and also work without internet access. A fixed version needs no request at all
 
 ### 2.0.0-beta.3 (2026-12-03)
 

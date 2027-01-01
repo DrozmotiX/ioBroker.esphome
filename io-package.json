@@ -189,7 +189,7 @@
     }
   },
   "native": {
-    "ESPHomeDashboardVersion": "2026.6.5",
+    "ESPHomeDashboardVersion": "Latest verified",
     "PillowVersion": "Auto Detect",
     "DeviceBuilderVersion": "Auto Detect",
     "PythonVersion": "3.13.2",

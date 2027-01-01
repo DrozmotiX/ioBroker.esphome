@@ -5,6 +5,9 @@ name: Dashboard Integration
 #   (about 4 minutes)
 # - docker: runs the dashboard in the official ESPHome image through the docker plugin of ioBroker
 #   ("Use Docker Integration", beta) against the Docker daemon of the runner; pulls the image (about 1 GB)
+# Both use the ESPHome version pinned in requirements.txt ("Latest verified"): they are part of the tests a Dependabot
+# PR with a new ESPHome version has to pass (docs/en/05.hintergrund/03.versionskatalog.md), so a skipped test or a
+# pattern matching no test has to make them red (--forbid-pending --fail-zero).
 # They run for every pull request and push to main/v2.
 # Push is limited to the target branches, otherwise a branch with an open PR runs twice.
 # This workflow is intentionally NOT part of the release pipeline - a slow or rate limited
@@ -57,10 +60,10 @@ jobs:
             # The integration test starts the compiled adapter from build/
             - run: npm run build
 
-            # The native suites, plus the ones that always run
-            - run: npm run test:integration
+            # Only the native suites, the ones without Python already run in "Test and Release"
+            - run: npm run test:integration -- --grep "Dashboard Integration" --forbid-pending --fail-zero
               if: matrix.mode == 'native'
 
             # Only the Docker suites, the others already run in the native job
-            - run: npm run test:integration -- --grep "Docker"
+            - run: npm run test:integration -- --grep "Docker" --forbid-pending --fail-zero
               if: matrix.mode == 'docker'

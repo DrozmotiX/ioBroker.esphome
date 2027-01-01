@@ -1,0 +1,7 @@
+# Rules for the Dependabot pull requests raising the ESPHome version in requirements.txt ("Latest verified").
+# Used by .github/workflows/automerge-dependabot.yml instead of auto-merge.yml, which has no rules per dependency.
+#
+# ESPHome uses calendar versions: 2026.12.0 after 2026.11.3 and 2027.1.0 after 2026.12.2 are ordinary monthly releases,
+# although they look like minor and major updates. The tests decide, not the version number.
+- match:
+      update_type: 'semver:major'

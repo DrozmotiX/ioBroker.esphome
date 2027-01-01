@@ -6,20 +6,18 @@
  * 1. Process dashboard configuration
  * 2. Initialize the dashboard via autopy
  * 3. Make the dashboard accessible on the configured port
+ * 4. Run exactly the configured ESPHome version
  *
  */
 
 const http = require('http');
 const { expect } = require('chai');
+const { VERIFIED_VERSION, getRunningVersion } = require('./verifiedVersion');
 
 // Test configuration constants
 const DASHBOARD_PORT = 6052;
-const DASHBOARD_VERSION = 'Always last available';
-const PILLOW_VERSION = 'Always last available';
-// ESPHome 2026.7.0 and newer serve the dashboard through ESPHome Device Builder, pip installs the
-// Pillow and Device Builder versions matching ESPHome (#479). A fixed version keeps the test reproducible.
-const DEVICE_BUILDER_DASHBOARD_VERSION = '2026.10.1';
-const DEVICE_BUILDER_PILLOW_VERSION = 'Auto Detect';
+// Last version with the dashboard built into ESPHome (`esphome dashboard`), which can still be selected
+const BUILT_IN_DASHBOARD_VERSION = '2026.6.5';
 const DASHBOARD_INITIALIZATION_DELAY_MS = 10000; // 10 seconds initial delay for dashboard to start initializing
 const REACHABILITY_CHECK_DELAY_MS = 3000; // 3 seconds between reachability checks
 const TOTAL_TIMEOUT_MS = 300000; // 5 minutes total test timeout
@@ -87,10 +85,9 @@ async function isDashboardReachable(port, maxAttempts, delayMs) {
  *
  * @param {Mocha.SuiteFunction} suite - suite function of the harness
  * @param {string} title - suite title
- * @param {string} dashboardVersion - configured ESPHome Dashboard version
- * @param {string} pillowVersion - configured Pillow version
+ * @param {string} dashboardVersion - configured ESPHome Dashboard version, a fixed one
  */
-function dashboardSuite(suite, title, dashboardVersion, pillowVersion) {
+function dashboardSuite(suite, title, dashboardVersion) {
     suite(title, getHarness => {
         it('should enable dashboard in adapter settings and verify it becomes reachable', async function () {
             // Extended timeout for dashboard initialization
@@ -112,7 +109,9 @@ function dashboardSuite(suite, title, dashboardVersion, pillowVersion) {
                         ESPHomeDashboardEnabled: true,
                         ESPHomeDashboardPort: DASHBOARD_PORT,
                         ESPHomeDashboardVersion: dashboardVersion,
-                        PillowVersion: pillowVersion,
+                        // pip installs the Pillow and Device Builder versions matching ESPHome (#479)
+                        PillowVersion: 'Auto Detect',
+                        DeviceBuilderVersion: 'Auto Detect',
                     },
                 });
 
@@ -146,8 +145,11 @@ Check the adapter logs above for more details`;
 
                 // If we reach here, dashboard is reachable
                 console.log('✓ Dashboard is successfully reachable!');
-                console.log('✓ Dashboard integration test passed completely');
-                expect(isReachable).to.be.true;
+
+                // The dashboard itself tells the version it runs with, not only the one which was requested
+                const runningVersion = await getRunningVersion(DASHBOARD_PORT);
+                expect(runningVersion, 'running ESPHome version').to.equal(dashboardVersion);
+                console.log(`✓ Dashboard integration test passed completely with ESPHome ${runningVersion}`);
             } catch (error) {
                 const reason = error instanceof Error && error.message ? error.message : String(error);
                 console.error(`Dashboard integration test failed: ${reason}`);
@@ -174,11 +176,6 @@ Check the adapter logs above for more details`;
 exports.isDashboardReachable = isDashboardReachable;
 
 exports.runTests = function (suite) {
-    dashboardSuite(suite, 'ESPHome Dashboard Integration', DASHBOARD_VERSION, PILLOW_VERSION);
-    dashboardSuite(
-        suite,
-        'ESPHome Dashboard Integration (ESPHome Device Builder)',
-        DEVICE_BUILDER_DASHBOARD_VERSION,
-        DEVICE_BUILDER_PILLOW_VERSION,
-    );
+    dashboardSuite(suite, 'ESPHome Dashboard Integration (built-in dashboard)', BUILT_IN_DASHBOARD_VERSION);
+    dashboardSuite(suite, 'ESPHome Dashboard Integration (verified version)', VERIFIED_VERSION);
 };

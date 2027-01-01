@@ -2,7 +2,7 @@
  * Pinned Version Migration Integration Test
  *
  * Covers the one-time migrations in dashboard.ts migratePinnedVersions(): an ESPHome version still
- * set to "Always last available" is rewritten once to the version known to work (#463), the Pillow
+ * set to "Always last available" is changed once to "Latest verified" (#463), the Pillow
  * version is set to "Auto Detect" once (#479), and a deliberate change afterwards is never overridden
  * again.
  *
@@ -16,8 +16,8 @@
 
 const { expect } = require('chai');
 
-// Keep in sync with defaultDashboardVersion in dashboard.ts
-const PINNED_DASHBOARD_VERSION = '2026.6.5';
+const FIXED_VERSION = '2026.6.5';
+const LATEST_VERIFIED = 'Latest verified';
 const AUTO_DETECT = 'Auto Detect';
 const UNPINNED = 'Always last available';
 
@@ -79,7 +79,7 @@ async function stopAdapterQuietly(harness) {
 
 exports.runTests = function (suite) {
     suite('Pinned Version Migration - unpinned installation', getHarness => {
-        it('rewrites "Always last available" to the versions known to work', async function () {
+        it('changes "Always last available" to "Latest verified"', async function () {
             this.timeout(120000);
 
             const harness = getHarness();
@@ -100,7 +100,7 @@ exports.runTests = function (suite) {
                 expect(marker.val).to.equal(true);
 
                 const native = await readNativeConfig(harness);
-                expect(native.ESPHomeDashboardVersion).to.equal(PINNED_DASHBOARD_VERSION);
+                expect(native.ESPHomeDashboardVersion).to.equal(LATEST_VERIFIED);
                 expect(native.PillowVersion).to.equal(AUTO_DETECT);
                 console.log(
                     `✓ migrated to dashboard ${native.ESPHomeDashboardVersion} / pillow ${native.PillowVersion}`,
@@ -212,7 +212,7 @@ exports.runTests = function (suite) {
                 await harness.changeAdapterConfig('esphome', {
                     native: {
                         ESPHomeDashboardEnabled: false,
-                        ESPHomeDashboardVersion: PINNED_DASHBOARD_VERSION,
+                        ESPHomeDashboardVersion: FIXED_VERSION,
                         PillowVersion: '12.1.1',
                     },
                 });
