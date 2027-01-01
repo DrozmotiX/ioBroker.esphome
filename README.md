@@ -65,6 +65,7 @@ If you like my work, please consider a personal donation
 - (@DutchmanNL) **FIXED**: Errors like `Cannot read properties of undefined (reading 'type')` when a device disconnects, is removed or is added again while its values are still being written
 - (@DutchmanNL) **FIXED**: The adapter no longer crashes with a socket error (e.g. `write after end`) when it closes the connection to a device that is already going away
 - (@DutchmanNL) **FIXED**: A device removed within two seconds after its settings were changed is not added again
+- (@DutchmanNL) **FIXED**: "Reset Python environment" shows why the environment could not be removed, e.g. missing permissions, instead of waiting forever. It is refused while the environment is being installed
 - (@DutchmanNL) **FIXED**: The reconnect interval has one default of 30 seconds: the admin field, its help text and an empty field now match what new installations get (#579)
 - (@DutchmanNL) **CHANGED**: The ESPHome API library is used from its original package `@2colors/esphome-native-api` again, it contains the fixes of the temporary fork since 1.3.8
 - (@DutchmanNL) **FIXED**: The adapter no longer reads environment variables to fetch the ESPHome versions, for compact mode (#560)
