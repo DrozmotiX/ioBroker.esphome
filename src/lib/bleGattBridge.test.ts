@@ -1,14 +1,8 @@
-import type { Client, DeviceInfoResponse } from '@2colors/esphome-native-api';
 import { expect } from 'chai';
+import type { Client, DeviceInfoResponse } from '@2colors/esphome-native-api';
 import { EventEmitter } from 'node:events';
 import { BleForwarder } from './bleForwarder';
-import {
-    ANNOUNCE_INTERVAL_MS,
-    BleGattBridge,
-    CONNECT_DEADLINE_MS,
-    WRITE_SEQUENCE_DEADLINE_MS,
-    type BleGattBridgeAdapter,
-} from './bleGattBridge';
+import { ANNOUNCE_INTERVAL_MS, BleGattBridge, type BleGattBridgeAdapter, expandUuid } from './bleGattBridge';
 
 // The protobuf classes and the message mapping of the client library, to build messages as the library emits them
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- the library has no types for these files
@@ -20,14 +14,7 @@ const { mapMessageByType } = require('@2colors/esphome-native-api/lib/utils/mapM
     mapMessageByType: (type: string, obj: unknown) => Record<string, unknown>;
 };
 
-const HOST = '192.0.2.20';
-const DEVICE = 'a4:c1:38:12:34:56';
-const DEVICE_ADDRESS = 0xa4c138123456;
-const OTHER = 'a4:c1:38:00:00:01';
-const OTHER_ADDRESS = 0xa4c138000001;
-const BLE = 'system.adapter.ble.0';
-
-/** Passive scan, active connections, ..., raw advertisements */
+/** Flags of a proxy: passive scan, active connections, ..., raw advertisements */
 const ACTIVE_PROXY_FLAGS = 0b1111111;
 /** Like above, but without active connections (bit 1) */
 const PASSIVE_PROXY_FLAGS = ACTIVE_PROXY_FLAGS & ~(1 << 1);
@@ -137,11 +124,6 @@ class FakeProxyClient {
         this.slots(3 - allocated.length, 3, allocated);
     }
 
-    /** The messages sent to the proxy as "<type> <fields as JSON>" */
-    public get log(): string[] {
-        return this.sent.map(m => `${m.constructor.type} ${JSON.stringify(m.toObject())}`);
-    }
-
     /**
      * The messages of one type, as objects
      *
@@ -167,16 +149,10 @@ class FakeAdapter implements BleGattBridgeAdapter {
     public readonly intervals = new Map<number, { callback: () => void; ms: number }>();
     public readonly subscriptions: string[] = [];
     private nextTimer = 1;
-    public readonly warnings: string[] = [];
-    public readonly infos: string[] = [];
     public readonly log = {
         debug: (): void => {},
-        info: (message: string): void => {
-            this.infos.push(message);
-        },
-        warn: (message: string): void => {
-            this.warnings.push(message);
-        },
+        info: (): void => {},
+        warn: (): void => {},
     };
 
     public sendTo(
@@ -227,61 +203,189 @@ class FakeAdapter implements BleGattBridgeAdapter {
     /**
      * The messages sent with this command
      *
-     * @param command - The command, e.g. "gateway:announce"
+     * @param command - The command, e.g. "radio:announce"
      */
     public sentWith(command: string): SentMessage[] {
         return this.sent.filter(m => m.command === command);
-    }
-
-    /**
-     * ioBroker.ble answers the last "gateway:announce"
-     *
-     * @param answer - The answer of ioBroker.ble
-     */
-    public answerAnnounce(answer: unknown): void {
-        const announce = this.sentWith('gateway:announce').at(-1);
-        (announce?.callback as (response: unknown) => void)(answer);
     }
 }
 
 /** Lets pending promise callbacks run */
 const tick = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
 
-describe('lib/bleGattBridge => BleGattBridge', () => {
-    let adapter: FakeAdapter;
-    let client: FakeProxyClient;
-    let forwarder: BleForwarder;
-    let bridge: BleGattBridge;
+const HOST = '192.0.2.20';
+const DEVICE = 'c4:c1:38:12:34:56';
+const DEVICE_ADDRESS = 0xc4c138123456;
+const OTHER = 'a4:c1:38:00:00:01';
+const OTHER_ADDRESS = 0xa4c138000001;
+const GATEWAY = 'system.adapter.ble-gateway.0';
+const CONNECT_TIMEOUT_MS = 15000;
 
-    /**
-     * Sends a gatt:* command like ioBroker.ble and returns the promise of the answer
-     *
-     * @param name - The gatt:* command
-     * @param message - Its payload
-     * @param from - The sending instance
-     */
-    function command(name: string, message: unknown, from = BLE): Promise<any> {
-        const callback = { message, id: 7, ack: false, time: 0 };
-        const done = bridge.handleMessage({ command: name, message, from, callback } as unknown as ioBroker.Message);
-        return done.then(() => {
-            // The answer goes back to the sender, with the callback of the request
-            const answer = adapter.sent.find(m => m.callback === callback);
-            expect(answer?.instance, 'the answer of the request').to.equal(from);
-            return answer?.message;
-        });
+/**
+ * The 128 bit form of a UUID
+ *
+ * @param short - 4 hex digits
+ */
+const long = (short: string): string => `0000${short}-0000-1000-8000-00805f9b34fb`;
+
+/** A proxy that answers the requests like ESPHome, for a device with the characteristics below */
+class AnsweringProxy extends FakeProxyClient {
+    /** Request types that are not answered */
+    public readonly silent = new Set<string>();
+    /** Handle whose requests fail, with its error */
+    public readonly errors = new Map<number, number>();
+
+    /** Service, characteristic, handle, properties, whether it has a CCCD (handle + 1) */
+    private static readonly characteristics: [number, number, number, number, boolean][] = [
+        [0x1800, 0x2a00, 3, 0x02, false],
+        [0xfff0, 0xfff1, 32, 0x12, true],
+        [0xfff0, 0xfff2, 42, 0x0c, false],
+        [0xfff0, 0xfff3, 52, 0x20, true],
+        [0xfff0, 0xfff4, 62, 0x10, false],
+        [0xffe0, 0xfff1, 72, 0x12, true],
+    ];
+
+    public constructor() {
+        super();
+        const send = this.connection.sendMessage;
+        this.connection.sendMessage = (message: unknown): void => {
+            send(message);
+            setImmediate(() => this.answer(message));
+        };
     }
 
-    /** Current time of the bridge, see WRITE_SEQUENCE_DEADLINE_MS */
-    let now = 0;
-    const CONNECT = pb.BluetoothDeviceRequestType.BLUETOOTH_DEVICE_REQUEST_TYPE_CONNECT_V3_WITHOUT_CACHE;
-    const DISCONNECT = pb.BluetoothDeviceRequestType.BLUETOOTH_DEVICE_REQUEST_TYPE_DISCONNECT;
-    /** The device requests sent to the proxy as [address, request type] */
-    const requests = (): unknown[][] => client.sentOf('BluetoothDeviceRequest').map(r => [r.address, r.requestType]);
+    private answer(message: any): void {
+        const type = message.constructor.type as string;
+        if (this.silent.has(type)) {
+            return;
+        }
+        const { address, handle, response } = message.toObject();
+        const error = this.errors.get(handle);
+        if (error) {
+            this.receive('BluetoothGATTErrorResponse', m => {
+                m.setAddress(address);
+                m.setHandle(handle);
+                m.setError(error);
+            });
+            return;
+        }
+        const reply = (name: string, fill?: (m: any) => void): void =>
+            this.receive(name, m => {
+                m.setAddress(address);
+                m.setHandle?.(handle);
+                fill?.(m);
+            });
+        switch (type) {
+            case 'BluetoothDeviceRequest':
+                if (
+                    message.getRequestType() === pb.BluetoothDeviceRequestType.BLUETOOTH_DEVICE_REQUEST_TYPE_DISCONNECT
+                ) {
+                    this.closed(address);
+                } else {
+                    this.slots(2, 3, [address]);
+                    this.connectionResponse(address, true, 185);
+                }
+                break;
+            case 'BluetoothGATTGetServicesRequest':
+                for (const [service, uuid, characteristicHandle, properties, cccd] of AnsweringProxy.characteristics) {
+                    reply('BluetoothGATTGetServicesResponse', m => {
+                        const characteristic = new pb.BluetoothGATTCharacteristic();
+                        characteristic.setShortUuid(uuid);
+                        characteristic.setHandle(characteristicHandle);
+                        characteristic.setProperties(properties);
+                        if (cccd) {
+                            const descriptor = new pb.BluetoothGATTDescriptor();
+                            descriptor.setShortUuid(0x2902);
+                            descriptor.setHandle(characteristicHandle + 1);
+                            characteristic.addDescriptors(descriptor);
+                        }
+                        const entry = new pb.BluetoothGATTService();
+                        entry.setShortUuid(service);
+                        entry.setHandle(1);
+                        entry.addCharacteristics(characteristic);
+                        m.addServices(entry);
+                    });
+                }
+                reply('BluetoothGATTGetServicesDoneResponse');
+                break;
+            case 'BluetoothGATTReadRequest':
+            case 'BluetoothGATTReadDescriptorRequest':
+                reply('BluetoothGATTReadResponse', m => m.setData(Buffer.from([handle, 0xff])));
+                break;
+            case 'BluetoothGATTWriteRequest':
+                if (response) {
+                    reply('BluetoothGATTWriteResponse');
+                }
+                break;
+            case 'BluetoothGATTWriteDescriptorRequest':
+                reply('BluetoothGATTWriteResponse');
+                break;
+            case 'BluetoothGATTNotifyRequest':
+                reply('BluetoothGATTNotifyResponse');
+                break;
+        }
+    }
 
-    async function connect(address = DEVICE, numeric = DEVICE_ADDRESS, epoch = 1000): Promise<any> {
-        const answer = command('gatt:connect', { gatewayId: 'proxy-og', address, addressType: 'public', epoch });
-        client.connectionResponse(numeric, true, 185);
-        return answer;
+    /** The GATT requests sent since the last call, e.g. "Write 42 01ff" */
+    public takeRequests(): string[] {
+        return this.sent
+            .splice(0)
+            .filter(m => m.constructor.type.startsWith('BluetoothGATT'))
+            .map(m => {
+                const { handle, data, enable, response } = m.toObject();
+                const name = m.constructor.type.replace(/^BluetoothGATT(.*)Request$/, '$1');
+                const value = data === undefined ? enable : Buffer.from(m.getData_asU8()).toString('hex');
+                return [name, handle, value, response === false ? 'without response' : undefined]
+                    .filter(part => part !== undefined)
+                    .join(' ');
+            });
+    }
+}
+
+describe('lib/bleGattBridge', () => {
+    let adapter: FakeAdapter;
+    let client: AnsweringProxy;
+    let forwarder: BleForwarder;
+    let bridge: BleGattBridge;
+    let lastReq: number;
+    /** Current time of the bridge */
+    let now: number;
+
+    /**
+     * Sends a command like ioBroker.ble-gateway and returns its result, without gatewayId and req
+     *
+     * @param message - The command, gatewayId and req are added
+     */
+    async function radio(message: Record<string, unknown>): Promise<any> {
+        const req = ++lastReq;
+        const full = { gatewayId: 'proxy-og', req, ...message };
+        await bridge.handleMessage({ command: 'radio', message: full, from: GATEWAY } as unknown as ioBroker.Message);
+        const answers = adapter.sentWith('radio:result').filter(m => m.message.req === req);
+        expect(answers, 'one result').to.have.length(1);
+        expect(answers[0].instance).to.equal('ble-gateway.0');
+        expect(answers[0].message.gatewayId).to.equal(full.gatewayId);
+        const { gatewayId: _gatewayId, req: _req, ...result } = answers[0].message;
+        return result;
+    }
+
+    const connect = (address = DEVICE): Promise<any> =>
+        radio({ op: 'connect', address, connectTimeoutMs: CONNECT_TIMEOUT_MS });
+    const payloads = (command: string): any[] => adapter.sentWith(command).map(m => m.message);
+
+    /**
+     * The proxy receives an advertisement
+     *
+     * @param address - Address of the BLE device
+     * @param addressType - 0 = public, 1 = random
+     */
+    function heard(address: number, addressType: number): void {
+        const advertisement = new pb.BluetoothLERawAdvertisement();
+        advertisement.setAddress(address);
+        advertisement.setRssi(-60);
+        advertisement.setAddressType(addressType);
+        const message = new pb.BluetoothLERawAdvertisementsResponse();
+        message.addAdvertisements(advertisement);
+        client.connection.frameHelper.emit('message', message);
     }
 
     function addProxy(host: string, proxy: FakeProxyClient, name: string, flags: number): void {
@@ -291,12 +395,14 @@ describe('lib/bleGattBridge => BleGattBridge', () => {
     }
 
     beforeEach(() => {
-        adapter = new FakeAdapter();
-        client = new FakeProxyClient();
-        forwarder = new BleForwarder(adapter, 'ble.0');
+        lastReq = 0;
         now = 1_000_000;
+        adapter = new FakeAdapter();
+        client = new AnsweringProxy();
+        forwarder = new BleForwarder(adapter, 'ble-gateway.0');
         bridge = new BleGattBridge(adapter, forwarder, () => now);
         addProxy(HOST, client, 'proxy-og', ACTIVE_PROXY_FLAGS);
+        heard(DEVICE_ADDRESS, 1);
     });
 
     afterEach(() => bridge.stop());
@@ -305,954 +411,595 @@ describe('lib/bleGattBridge => BleGattBridge', () => {
         const disabledAdapter = new FakeAdapter();
         const disabled = new BleGattBridge(disabledAdapter, new BleForwarder(disabledAdapter, null));
         disabled.initialized(HOST, deviceInfo('proxy-og', ACTIVE_PROXY_FLAGS));
-        expect(disabled.handleStateChange('system.adapter.ble.0.alive', { val: false } as ioBroker.State)).to.equal(
-            false,
-        );
-        await disabled.handleMessage({ command: 'gatt:connect', message: {}, from: BLE } as ioBroker.Message);
+        expect(disabled.handleStateChange(`${GATEWAY}.alive`, { val: false } as ioBroker.State)).to.equal(false);
+        await disabled.handleMessage({ command: 'radio', message: {}, from: GATEWAY } as ioBroker.Message);
         expect(disabledAdapter.sent).to.deep.equal([]);
         expect(disabledAdapter.subscriptions).to.deep.equal([]);
     });
 
-    describe('targets', () => {
-        /**
-         * A bridge with a proxy that can connect, and a gatt:connect of the target
-         *
-         * @param target - The target instance
-         */
-        async function run(target: string): Promise<{ adapter: FakeAdapter; client: FakeProxyClient; answer: any }> {
-            const targetAdapter = new FakeAdapter();
-            const targetClient = new FakeProxyClient();
-            const targetForwarder = new BleForwarder(targetAdapter, target);
-            const targetBridge = new BleGattBridge(targetAdapter, targetForwarder);
-            targetForwarder.attach(HOST, targetClient.asClient());
-            const info = deviceInfo('proxy-og', ACTIVE_PROXY_FLAGS);
-            targetForwarder.initialized(HOST, info);
-            targetBridge.initialized(HOST, info);
-
-            const from = `system.adapter.${target}`;
-            const alive = targetBridge.handleStateChange(`${from}.alive`, { val: true } as ioBroker.State);
-            expect(alive, 'the state alive belongs to the bridge').to.equal(targetAdapter.subscriptions.length > 0);
-
-            const message = { gatewayId: 'proxy-og', address: DEVICE, addressType: 'public', epoch: 1 };
-            const callback = { message, id: 7, ack: false, time: 0 };
-            const done = targetBridge.handleMessage({
-                command: 'gatt:connect',
-                message,
-                from,
-                callback,
-            } as unknown as ioBroker.Message);
-            targetClient.connectionResponse(DEVICE_ADDRESS, true, 185);
-            await done;
-            targetBridge.disconnected(HOST);
-            targetBridge.stop();
-            const answer = targetAdapter.sent.find(m => m.callback === callback)?.message;
-            return { adapter: targetAdapter, client: targetClient, answer };
+    it('expands UUIDs', () => {
+        expect(expandUuid('FFF1')).to.equal(long('fff1'));
+        expect(expandUuid('0000fff1')).to.equal(long('fff1'));
+        expect(expandUuid('0000FFF1-0000-1000-8000-00805F9B34FB')).to.equal(long('fff1'));
+        expect(expandUuid('ebe0ccb07a0a4b0c8a1a6ff2997da3a6')).to.equal('ebe0ccb0-7a0a-4b0c-8a1a-6ff2997da3a6');
+        for (const wrong of ['', 'fff', 'xyz1', undefined, 5]) {
+            expect(expandUuid(wrong)).to.equal('');
         }
-
-        it('is inactive with ioBroker.ble-gateway, which only takes advertisements', async () => {
-            const { adapter: gateway, client: proxy, answer } = await run('ble-gateway.0');
-
-            expect(gateway.sentWith('gateway:announce')).to.deep.equal([]);
-            expect(gateway.subscriptions).to.deep.equal([]);
-            // Only the interval of the forwarder
-            expect([...gateway.intervals.values()].map(i => i.ms)).to.deep.equal([10000]);
-            expect(gateway.timeouts.size).to.equal(0);
-            expect(gateway.infos.join('\n')).not.to.include('can connect to BLE devices');
-            expect(gateway.warnings).to.deep.equal([]);
-            // Neither asked for its free slots nor for a connection
-            expect(proxy.sent).to.deep.equal([]);
-            expect(answer.error.code).to.equal('INVALID_PAYLOAD');
-            // Apart from that answer only what the forwarder sends
-            expect(gateway.sent.map(m => m.command)).to.deep.equal(['gateway:advertisements', 'gatt:connect']);
-        });
-
-        it('is active with ioBroker.ble2', async () => {
-            const { adapter: ble2, client: proxy, answer } = await run('ble2.0');
-
-            expect(ble2.sentWith('gateway:announce')).to.have.length(1);
-            expect(ble2.sentWith('gateway:announce')[0].instance).to.equal('ble2.0');
-            expect(ble2.subscriptions).to.deep.equal(['system.adapter.ble2.0.alive']);
-            expect(ble2.infos.join('\n')).to.include('can connect to BLE devices for ble2.0');
-            expect(proxy.sentOf('SubscribeBluetoothConnectionsFreeRequest')).to.have.length(1);
-            expect(answer).to.deep.equal({ error: null, result: { mtu: 185 } });
-        });
     });
 
-    it('watches whether ioBroker.ble is alive', () => {
-        expect(adapter.subscriptions).to.deep.equal(['system.adapter.ble.0.alive']);
+    it('announces every proxy with the connections it has left', () => {
+        addProxy('192.0.2.21', new FakeProxyClient(), 'proxy-passive', PASSIVE_PROXY_FLAGS);
+        adapter.sent.length = 0;
+        client.slots(2, 3);
+        expect(adapter.sent).to.deep.equal(
+            [
+                {
+                    gatewayId: 'proxy-og',
+                    gatt: true,
+                    writeAndSubscribe: true,
+                    maxConnections: 3,
+                    freeConnections: 2,
+                },
+                { gatewayId: 'proxy-passive', gatt: false },
+            ].map(message => ({
+                instance: 'ble-gateway.0',
+                command: 'radio:announce',
+                message,
+                callback: undefined,
+                options: undefined,
+            })),
+        );
     });
 
-    it('announces the proxies, the ones that can connect with connect: true', () => {
-        const passive = new FakeProxyClient();
-        addProxy('192.0.2.21', passive, 'proxy-passive', PASSIVE_PROXY_FLAGS);
-        // A passive proxy is not asked for its free slots
-        expect(passive.sent).to.deep.equal([]);
-        expect(client.log).to.deep.equal(['SubscribeBluetoothConnectionsFreeRequest {}']);
+    it('announces changed connections at once, the same values not, and everything again in an interval', () => {
+        const announced = (action: () => void): number => {
+            const before = payloads('radio:announce').length;
+            action();
+            return payloads('radio:announce').length - before;
+        };
+        expect(announced(() => client.slots(3, 3))).to.equal(1);
+        expect(announced(() => client.slots(3, 3))).to.equal(0);
+        expect(announced(() => client.slots(2, 3))).to.equal(1);
+        const interval = [...adapter.intervals.values()].find(i => i.ms === ANNOUNCE_INTERVAL_MS)!;
+        expect(announced(interval.callback)).to.equal(1);
+        bridge.stop();
+        expect([...adapter.intervals.values()]).to.not.include(interval);
+    });
 
-        // Announced again with the active proxy once more information is known
-        client.receive('BluetoothConnectionsFreeResponse', m => {
-            m.setFree(3);
-            m.setLimit(3);
-        });
-        const announce = adapter.sentWith('gateway:announce').at(-1)!;
-        expect(announce.instance).to.equal('ble.0');
-        expect(announce.options).to.deep.equal({ timeout: 10000 });
-        expect(announce.message).to.deep.equal({
-            protocol: 'ble-gateway/1',
-            gateways: [
-                { gatewayId: 'proxy-og', connect: true, freeSlots: 3, slotLimit: 3, features: ['writeSequence'] },
-                { gatewayId: 'proxy-passive', connect: false },
+    it('connects with the type of the address it received and lists the characteristics', async () => {
+        const result = await connect();
+        expect(result).to.deep.equal({
+            ok: true,
+            conn: 1,
+            mtu: 185,
+            characteristics: [
+                { serviceUuid: long('1800'), uuid: long('2a00'), properties: ['read'] },
+                { serviceUuid: long('fff0'), uuid: long('fff1'), properties: ['read', 'notify'] },
+                { serviceUuid: long('fff0'), uuid: long('fff2'), properties: ['writeWithoutResponse', 'write'] },
+                { serviceUuid: long('fff0'), uuid: long('fff3'), properties: ['indicate'] },
+                { serviceUuid: long('fff0'), uuid: long('fff4'), properties: ['notify'] },
+                { serviceUuid: long('ffe0'), uuid: long('fff1'), properties: ['read', 'notify'] },
             ],
         });
+        expect(client.sentOf('BluetoothDeviceRequest')[0]).to.include({ address: DEVICE_ADDRESS, addressType: 1 });
+        expect(adapter.timeoutMs).to.include(CONNECT_TIMEOUT_MS);
     });
 
-    it('announces changed free slots at once, the same values not', () => {
-        const before = adapter.sentWith('gateway:announce').length;
-        client.receive('BluetoothConnectionsFreeResponse', m => {
-            m.setFree(3);
-            m.setLimit(3);
-        });
-        expect(adapter.sentWith('gateway:announce')).to.have.length(before + 1);
-        client.receive('BluetoothConnectionsFreeResponse', m => {
-            m.setFree(3);
-            m.setLimit(3);
-        });
-        expect(adapter.sentWith('gateway:announce')).to.have.length(before + 1);
-        client.receive('BluetoothConnectionsFreeResponse', m => {
-            m.setFree(2);
-            m.setLimit(3);
-        });
-        expect(adapter.sentWith('gateway:announce')).to.have.length(before + 2);
-        expect(adapter.sentWith('gateway:announce').at(-1)!.message.gateways[0]).to.include({
-            freeSlots: 2,
-            slotLimit: 3,
-        });
+    it('does not connect to a device whose type of address is not known', async () => {
+        const result = await radio({ op: 'connect', address: OTHER, connectTimeoutMs: CONNECT_TIMEOUT_MS });
+        expect(result.error).to.include('No proxy received a4:c1:38:00:00:01 yet');
+        expect(client.sentOf('BluetoothDeviceRequest')).to.deep.equal([]);
     });
 
-    /** Lets every interval fire once and returns how many announcements that sent */
-    function fireIntervals(): number {
-        const before = adapter.sentWith('gateway:announce').length;
-        for (const { callback } of [...adapter.intervals.values()]) {
-            callback();
+    it('carries the operations out', async () => {
+        const { conn } = await connect();
+        client.takeRequests();
+        const on = { conn, characteristic: 'fff1' };
+        const ok = { ok: true };
+        for (const [message, result, expected] of [
+            [{ op: 'read', ...on }, { ok: true, data: '20ff' }, ['Read 32']],
+            [{ op: 'read', ...on, service: 'ffe0' }, { ok: true, data: '48ff' }, ['Read 72']],
+            [{ op: 'write', ...on, characteristic: 'fff2', data: '01FF' }, ok, ['Write 42 01ff']],
+            [
+                { op: 'write', ...on, characteristic: 'fff2', data: '', withoutResponse: true },
+                ok,
+                ['Write 42  without response'],
+            ],
+            [{ op: 'subscribe', ...on, passive: false }, ok, ['Notify 32 true', 'WriteDescriptor 33 0100']],
+            [{ op: 'unsubscribe', ...on }, ok, ['Notify 32 false', 'WriteDescriptor 33 0000']],
+            [{ op: 'subscribe', ...on, characteristic: 'fff3' }, ok, ['Notify 52 true', 'WriteDescriptor 53 0200']],
+            [{ op: 'subscribe', ...on, characteristic: 'fff4', passive: true }, ok, ['Notify 62 true']],
+            [{ op: 'unsubscribe', ...on, characteristic: 'fff4' }, ok, ['Notify 62 false']],
+            [{ op: 'descriptors', ...on }, { ok: true, descriptors: [long('2902')] }, []],
+            [{ op: 'readDescriptor', ...on, descriptor: '2902' }, { ok: true, data: '21ff' }, ['ReadDescriptor 33']],
+            [{ op: 'writeDescriptor', ...on, descriptor: '2902', data: '0100' }, ok, ['WriteDescriptor 33 0100']],
+            [
+                {
+                    op: 'writeAndSubscribe',
+                    ...on,
+                    characteristic: 'fff2',
+                    data: '65',
+                    subscribeCharacteristic: 'fff3',
+                    subscribeService: 'fff0',
+                },
+                ok,
+                ['Notify 52 true', 'Write 42 65', 'WriteDescriptor 53 0200'],
+            ],
+        ] as [Record<string, unknown>, unknown, string[]][]) {
+            expect(await radio(message), JSON.stringify(message)).to.deep.equal(result);
+            expect(client.takeRequests(), JSON.stringify(message)).to.deep.equal(expected);
         }
-        return adapter.sentWith('gateway:announce').length - before;
-    }
-
-    it('announces again in an interval', () => {
-        expect([...adapter.intervals.values()].map(i => i.ms)).to.include(ANNOUNCE_INTERVAL_MS);
-        expect(fireIntervals()).to.equal(1);
     });
 
-    it('warns once when ioBroker.ble does not know the protocol', () => {
-        const unsupported = { error: { code: 'UNSUPPORTED_PROTOCOL', message: 'no' } };
-        adapter.answerAnnounce(unsupported);
-        adapter.answerAnnounce(unsupported);
-        expect(adapter.warnings).to.have.length(1);
-        expect(adapter.warnings[0]).to.include('ble-gateway/1');
+    it('refuses what it cannot carry out, without asking the proxy', async () => {
+        const { conn } = await connect();
+        client.takeRequests();
+        const on = { conn, characteristic: 'fff1' };
+        for (const [message, error] of [
+            [{ op: 'read', ...on, conn: 99 }, 'proxy-og has no connection 99'],
+            [{ op: 'read', ...on, gatewayId: 'other' }, 'other has no connection 1'],
+            [{ op: 'read', ...on, characteristic: 'abcd' }, 'Characteristic abcd not found'],
+            [{ op: 'read', ...on, service: '1800' }, 'Characteristic fff1 not found'],
+            [{ op: 'write', ...on, data: '123' }, '"data" must be a hex string'],
+            [{ op: 'subscribe', ...on, characteristic: 'fff2' }, 'neither notifications nor indications'],
+            [{ op: 'subscribe', ...on, characteristic: 'fff4' }, '2902-0000-1000-8000-00805f9b34fb not found'],
+            [{ op: 'readDescriptor', ...on, descriptor: '2901' }, 'Descriptor 2901 not found'],
+            [{ op: 'dance', ...on }, 'Unknown operation "dance"'],
+            [{ op: 'connect', address: 'x' }, '"address" must be a MAC address'],
+            [{ op: 'connect', address: DEVICE, gatewayId: 'other' }, 'other is not a Bluetooth proxy'],
+        ] as [Record<string, unknown>, string][]) {
+            const result = await radio(message);
+            expect(result, JSON.stringify(message)).to.have.all.keys('error');
+            expect(result.error).to.include(error);
+        }
+        expect(client.takeRequests()).to.deep.equal([]);
     });
 
-    it('connects to a BLE device', async () => {
-        client.sent.length = 0;
-        const answer = command('gatt:connect', {
-            gatewayId: 'proxy-og',
-            address: DEVICE,
-            addressType: 'random',
-            epoch: 1000,
-        });
-        expect(client.sent[0].constructor.type).to.equal('BluetoothDeviceRequest');
-        expect(client.sent[0].toObject()).to.deep.equal({
-            address: DEVICE_ADDRESS,
-            requestType: pb.BluetoothDeviceRequestType.BLUETOOTH_DEVICE_REQUEST_TYPE_CONNECT_V3_WITHOUT_CACHE,
-            hasAddressType: true,
-            addressType: 1,
-        });
-        // An answer for another device does not belong to this request
-        client.connectionResponse(OTHER_ADDRESS, true, 100);
-        client.connectionResponse(DEVICE_ADDRESS, true, 185);
-        expect(await answer).to.deep.equal({ error: null, result: { mtu: 185 } });
-    });
+    it('passes errors of the device and timeouts on', async () => {
+        const { conn } = await connect();
+        client.errors.set(32, 2);
+        const read = { op: 'read', conn, characteristic: 'fff1' };
+        expect(await radio(read)).to.deep.equal({ error: 'The Bluetooth proxy reported error 2' });
 
-    it('reports a failed connection', async () => {
-        const answer = command('gatt:connect', {
-            gatewayId: 'proxy-og',
-            address: DEVICE,
-            addressType: 'public',
-            epoch: 1000,
-        });
-        client.connectionResponse(DEVICE_ADDRESS, false, 0, 133);
-        const { error } = await answer;
-        expect(error.code).to.equal('CONNECT_FAILED');
-        expect(error.message).to.include('133');
-    });
-
-    it('gives up connecting after the timeout and does not leave a half open connection', async () => {
-        client.sent.length = 0;
-        const answer = command('gatt:connect', {
-            gatewayId: 'proxy-og',
-            address: DEVICE,
-            addressType: 'public',
-            epoch: 1000,
-        });
+        client.errors.clear();
+        client.silent.add('BluetoothGATTReadRequest');
+        const answer = radio(read);
         adapter.expireTimeouts();
-        expect((await answer).error.code).to.equal('TIMEOUT');
-        expect(client.sentOf('BluetoothDeviceRequest').map(r => r.requestType)).to.deep.equal([
-            pb.BluetoothDeviceRequestType.BLUETOOTH_DEVICE_REQUEST_TYPE_CONNECT_V3_WITHOUT_CACHE,
-            pb.BluetoothDeviceRequestType.BLUETOOTH_DEVICE_REQUEST_TYPE_DISCONNECT,
-        ]);
+        expect(await answer).to.deep.equal({ error: 'The Bluetooth proxy did not answer within 7000 ms' });
     });
 
-    it('refuses to connect without a free slot', async () => {
-        client.receive('BluetoothConnectionsFreeResponse', m => {
-            m.setFree(0);
-            m.setLimit(3);
-        });
-        client.sent.length = 0;
-        const answer = await command('gatt:connect', {
-            gatewayId: 'proxy-og',
-            address: DEVICE,
-            addressType: 'public',
-            epoch: 1000,
-        });
-        expect(answer.error.code).to.equal('NO_FREE_SLOT');
-        expect(client.sent).to.deep.equal([]);
-    });
-
-    it('gives every request the answer of its own device', async () => {
-        await connect(DEVICE, DEVICE_ADDRESS);
-        await connect(OTHER, OTHER_ADDRESS);
-
-        const first = command('gatt:read', { gatewayId: 'proxy-og', address: DEVICE, handle: 32 });
-        const second = command('gatt:read', { gatewayId: 'proxy-og', address: OTHER, handle: 32 });
-        // The answers come in the opposite order
-        client.receive('BluetoothGATTReadResponse', m => {
-            m.setAddress(OTHER_ADDRESS);
-            m.setHandle(32);
-            m.setData(Buffer.from('0202', 'hex'));
-        });
-        client.receive('BluetoothGATTReadResponse', m => {
-            m.setAddress(DEVICE_ADDRESS);
-            m.setHandle(32);
-            m.setData(Buffer.from('0101', 'hex'));
-        });
-        expect(await first).to.deep.equal({ error: null, result: { data: 'AQE=' } });
-        expect(await second).to.deep.equal({ error: null, result: { data: 'AgI=' } });
-    });
-
-    it('fails a read at once when the proxy reports an error for it', async () => {
-        await connect();
-        const answer = command('gatt:read', { gatewayId: 'proxy-og', address: DEVICE, handle: 32 });
-        // An error for another handle does not belong to this request
-        client.receive('BluetoothGATTErrorResponse', m => {
-            m.setAddress(DEVICE_ADDRESS);
-            m.setHandle(40);
-            m.setError(5);
-        });
-        client.receive('BluetoothGATTErrorResponse', m => {
-            m.setAddress(DEVICE_ADDRESS);
-            m.setHandle(32);
-            m.setError(5);
-        });
-        const { error } = await answer;
-        expect(error.code).to.equal('GATT_ERROR');
-        expect(error.message).to.include('5');
-        expect(adapter.timeouts.size, 'no timer left').to.equal(0);
-    });
-
-    it('waits for the confirmation of a write with response only', async () => {
-        await connect();
-        client.sent.length = 0;
-        const withResponse = command('gatt:write', {
-            gatewayId: 'proxy-og',
-            address: DEVICE,
-            handle: 32,
-            data: 'VQE=',
-            withResponse: true,
-        });
-        let answered = false;
-        void withResponse.then(() => (answered = true));
-        await tick();
-        expect(answered).to.equal(false);
-        client.receive('BluetoothGATTWriteResponse', m => {
-            m.setAddress(DEVICE_ADDRESS);
-            m.setHandle(32);
-        });
-        expect(await withResponse).to.deep.equal({ error: null, result: {} });
-
-        const withoutResponse = await command('gatt:write', {
-            gatewayId: 'proxy-og',
-            address: DEVICE,
-            handle: 32,
-            data: 'Iw==',
-            withResponse: false,
-        });
-        expect(withoutResponse).to.deep.equal({ error: null, result: {} });
-        expect(client.sentOf('BluetoothGATTWriteRequest')).to.deep.equal([
-            { address: DEVICE_ADDRESS, handle: 32, response: true, data: 'VQE=' },
-            { address: DEVICE_ADDRESS, handle: 32, response: false, data: 'Iw==' },
-        ]);
-    });
-
-    describe('gatt:writeSequence', () => {
-        const sequence = (data: string[], withResponse: boolean, readAfter: boolean): Promise<any> =>
-            command('gatt:writeSequence', {
-                gatewayId: 'proxy-og',
-                address: DEVICE,
-                handle: 42,
-                data,
-                withResponse,
-                readAfter,
-            });
-        const writeResponse = (): void =>
-            client.receive('BluetoothGATTWriteResponse', m => {
-                m.setAddress(DEVICE_ADDRESS);
-                m.setHandle(42);
-            });
-
-        it('writes the values in order without response and reads afterwards', async () => {
-            await connect();
-            const answer = sequence(['AQ==', 'Ag==', 'Aw=='], false, true);
+    it('closes the connection when the services cannot be listed', async () => {
+        client.silent.add('BluetoothGATTGetServicesRequest');
+        const answer = connect();
+        for (let i = 0; i < 5; i++) {
             await tick();
-            expect(client.sentOf('BluetoothGATTWriteRequest')).to.deep.equal([
-                { address: DEVICE_ADDRESS, handle: 42, response: false, data: 'AQ==' },
-                { address: DEVICE_ADDRESS, handle: 42, response: false, data: 'Ag==' },
-                { address: DEVICE_ADDRESS, handle: 42, response: false, data: 'Aw==' },
-            ]);
-            expect(client.sentOf('BluetoothGATTReadRequest')).to.deep.equal([{ address: DEVICE_ADDRESS, handle: 42 }]);
+        }
+        adapter.expireTimeouts();
+        expect((await answer).error).to.include('did not answer within 10000 ms');
+        expect(client.sentOf('BluetoothDeviceRequest')).to.have.length(2);
+        expect(adapter.sentWith('radio:disconnected')).to.deep.equal([]);
+    });
+
+    it('sends notifications with the UUIDs of the characteristic', async () => {
+        const { conn } = await connect();
+        client.receive('BluetoothGATTNotifyDataResponse', m => {
+            m.setAddress(DEVICE_ADDRESS);
+            m.setHandle(72);
+            m.setData(Buffer.from('beef', 'hex'));
+        });
+        expect(payloads('radio:notify')).to.deep.equal([
+            { gatewayId: 'proxy-og', conn, service: long('ffe0'), characteristic: long('fff1'), data: 'beef' },
+        ]);
+    });
+
+    it('reports a connection the device ended, and numbers the next one anew', async () => {
+        const { conn } = await connect();
+        client.connectionResponse(DEVICE_ADDRESS, false, 0, 8);
+        client.closed(DEVICE_ADDRESS);
+        expect(payloads('radio:disconnected')).to.deep.equal([
+            { gatewayId: 'proxy-og', conn, reason: `The connection to ${DEVICE} ended (error 8)` },
+        ]);
+        expect((await connect()).conn).to.equal(conn + 1);
+        expect((await radio({ op: 'read', conn, characteristic: 'fff1' })).error).to.include('has no connection');
+    });
+
+    it('disconnects when asked to, also if the connection ended already', async () => {
+        const { conn } = await connect();
+        expect(await radio({ op: 'disconnect', conn })).to.deep.equal({ ok: true });
+        expect(client.sentOf('BluetoothDeviceRequest')).to.have.length(2);
+        expect(await radio({ op: 'disconnect', conn })).to.deep.equal({ ok: true });
+        expect(client.sentOf('BluetoothDeviceRequest')).to.have.length(2);
+        expect(adapter.sentWith('radio:disconnected')).to.deep.equal([]);
+    });
+
+    it('closes a connection ioBroker.ble-gateway does not wait for any more', async () => {
+        for (const [answer, disconnects] of [
+            [{ ok: true }, 0],
+            [{ error: 'Unknown request', code: 'STALE' }, 1],
+        ] as const) {
+            await connect();
+            client.sent.length = 0;
+            const { callback } = adapter.sentWith('radio:result').at(-1)!;
+            (callback as (response: unknown) => void)(answer);
+            await tick();
+            expect(client.sentOf('BluetoothDeviceRequest')).to.have.length(disconnects);
+            await radio({ op: 'disconnect', conn: 1 });
+        }
+    });
+
+    it('tells at once that a lost proxy takes no connections, then that its connections ended', async () => {
+        const { conn } = await connect();
+        adapter.sent.length = 0;
+        forwarder.disconnected(HOST);
+        bridge.disconnected(HOST);
+        expect(adapter.sent.map(m => [m.command, m.message])).to.deep.equal([
+            ['radio:announce', { gatewayId: 'proxy-og', gatt: false }],
+            [
+                'radio:disconnected',
+                { gatewayId: 'proxy-og', conn, reason: 'The connection to the Bluetooth proxy proxy-og was lost' },
+            ],
+        ]);
+        expect((await connect()).error).to.include('proxy-og is not a Bluetooth proxy that can connect');
+    });
+
+    it('closes the connections when ioBroker.ble-gateway stops', async () => {
+        expect(adapter.subscriptions).to.deep.equal([`${GATEWAY}.alive`]);
+        await connect();
+        client.sent.length = 0;
+        expect(bridge.handleStateChange(`${GATEWAY}.alive`, { val: false } as ioBroker.State)).to.equal(true);
+        expect(client.sentOf('BluetoothDeviceRequest')).to.have.length(1);
+        expect(adapter.sentWith('radio:disconnected')).to.deep.equal([]);
+    });
+
+    it('takes commands only from ioBroker.ble-gateway', async () => {
+        const message = { gatewayId: 'proxy-og', req: 1, op: 'connect', address: DEVICE };
+        for (const [from, command] of [
+            ['system.adapter.test.0', 'radio'],
+            [GATEWAY, 'connect'],
+        ]) {
+            await bridge.handleMessage({ command, message, from } as unknown as ioBroker.Message);
+        }
+        expect(client.sentOf('BluetoothDeviceRequest')).to.deep.equal([]);
+        expect(adapter.sentWith('radio:result')).to.deep.equal([]);
+    });
+
+    it('gives every request the answer of its own device and handle', async () => {
+        heard(OTHER_ADDRESS, 0);
+        const first = (await connect()).conn;
+        const second = (await connect(OTHER)).conn;
+        client.silent.add('BluetoothGATTReadRequest');
+        const answers = [first, second].map(conn => radio({ op: 'read', conn, characteristic: 'fff1' }));
+        // In the opposite order, and one for another handle
+        for (const [address, handle, hex] of [
+            [OTHER_ADDRESS, 32, '0202'],
+            [DEVICE_ADDRESS, 72, '0303'],
+            [DEVICE_ADDRESS, 32, '0101'],
+        ] as const) {
             client.receive('BluetoothGATTReadResponse', m => {
-                m.setAddress(DEVICE_ADDRESS);
-                m.setHandle(42);
-                m.setData(Buffer.from([0]));
+                m.setAddress(address);
+                m.setHandle(handle);
+                m.setData(Buffer.from(hex, 'hex'));
             });
-            expect(await answer).to.deep.equal({ error: null, result: { written: 3, data: 'AA==' } });
-        });
-
-        it('does not read without readAfter', async () => {
-            await connect();
-            expect(await sequence(['AQ=='], false, false)).to.deep.equal({ error: null, result: { written: 1 } });
-            expect(client.sentOf('BluetoothGATTReadRequest')).to.deep.equal([]);
-        });
-
-        it('stops a write sequence at its deadline, before ioBroker.ble gives up', async () => {
-            await connect();
-            const answer = sequence(['AQ==', 'Ag==', 'Aw=='], true, true);
-            await tick();
-            writeResponse();
-            await tick();
-            // The second write is slow: when it is confirmed, the time is up
-            now += WRITE_SEQUENCE_DEADLINE_MS;
-            writeResponse();
-            const result = await answer;
-            expect(result.error.code).to.equal('TIMEOUT');
-            expect(result.error.message).to.include('after 2 of 3 writes');
-            expect(client.sentOf('BluetoothGATTWriteRequest').map(m => m.data)).to.deep.equal(['AQ==', 'Ag==']);
-            expect(client.sentOf('BluetoothGATTReadRequest')).to.deep.equal([]);
-        });
-
-        it('waits for the confirmation of each write with response', async () => {
-            await connect();
-            const answer = sequence(['AQ==', 'Ag=='], true, false);
-            await tick();
-            expect(client.sentOf('BluetoothGATTWriteRequest').map(m => m.data)).to.deep.equal(['AQ==']);
-            writeResponse();
-            await tick();
-            expect(client.sentOf('BluetoothGATTWriteRequest').map(m => m.data)).to.deep.equal(['AQ==', 'Ag==']);
-            writeResponse();
-            expect(await answer).to.deep.equal({ error: null, result: { written: 2 } });
-        });
-
-        it('stops at the first failed write', async () => {
-            await connect();
-            const answer = sequence(['AQ==', 'Ag==', 'Aw=='], true, false);
-            await tick();
-            writeResponse();
-            await tick();
-            client.receive('BluetoothGATTErrorResponse', m => {
-                m.setAddress(DEVICE_ADDRESS);
-                m.setHandle(42);
-                m.setError(133);
-            });
-            const result = await answer;
-            expect(result.error.code).to.equal('GATT_ERROR');
-            expect(result.error.message).to.match(/after 1 of 3 writes$/);
-            expect(client.sentOf('BluetoothGATTWriteRequest')).to.have.lengthOf(2);
-        });
-
-        it('fails with NOT_CONNECTED when the connection ends in between', async () => {
-            await connect();
-            const answer = sequence(['AQ==', 'Ag=='], true, false);
-            await tick();
-            client.connectionResponse(DEVICE_ADDRESS, false, 0, 19);
-            const result = await answer;
-            expect(result.error.code).to.equal('NOT_CONNECTED');
-            expect(client.sentOf('BluetoothGATTWriteRequest')).to.have.lengthOf(1);
-        });
-
-        it('rejects invalid sequences', async () => {
-            await connect();
-            for (const [data, readAfter] of [
-                [[], false],
-                [new Array(65).fill('AQ=='), false],
-                ['AQ==', false],
-                [['A!=='], false],
-                [[''], false],
-                [['AQ=='], undefined],
-            ] as const) {
-                const result = await command('gatt:writeSequence', {
-                    gatewayId: 'proxy-og',
-                    address: DEVICE,
-                    handle: 42,
-                    data,
-                    withResponse: false,
-                    readAfter,
-                });
-                expect(result.error?.code, JSON.stringify(data)).to.equal('INVALID_PAYLOAD');
-            }
-            expect(client.sentOf('BluetoothGATTWriteRequest')).to.deep.equal([]);
-        });
-    });
-
-    it('collects the services of several answers', async () => {
-        await connect();
-        const answer = command('gatt:getServices', { gatewayId: 'proxy-og', address: DEVICE });
-        client.receive('BluetoothGATTGetServicesResponse', m => {
-            m.setAddress(DEVICE_ADDRESS);
-            const service = new pb.BluetoothGATTService();
-            service.setShortUuid(0x1f10);
-            service.setHandle(30);
-            const characteristic = new pb.BluetoothGATTCharacteristic();
-            characteristic.setShortUuid(0x1f1f);
-            characteristic.setHandle(32);
-            characteristic.setProperties(0x16);
-            const descriptor = new pb.BluetoothGATTDescriptor();
-            descriptor.setShortUuid(0x2902);
-            descriptor.setHandle(33);
-            characteristic.addDescriptors(descriptor);
-            service.addCharacteristics(characteristic);
-            m.addServices(service);
-        });
-        // Another device: not part of the answer
-        client.receive('BluetoothGATTGetServicesResponse', m => {
-            m.setAddress(OTHER_ADDRESS);
-            const service = new pb.BluetoothGATTService();
-            service.setShortUuid(0x180f);
-            m.addServices(service);
-        });
-        client.receive('BluetoothGATTGetServicesResponse', m => {
-            m.setAddress(DEVICE_ADDRESS);
-            const service = new pb.BluetoothGATTService();
-            service.setShortUuid(0x180a);
-            service.setHandle(1);
-            m.addServices(service);
-        });
-        client.receive('BluetoothGATTGetServicesDoneResponse', m => m.setAddress(DEVICE_ADDRESS));
-
-        expect(await answer).to.deep.equal({
-            error: null,
-            result: {
-                services: [
-                    {
-                        uuid: '00001f10-0000-1000-8000-00805f9b34fb',
-                        handle: 30,
-                        characteristics: [
-                            {
-                                uuid: '00001f1f-0000-1000-8000-00805f9b34fb',
-                                handle: 32,
-                                properties: 0x16,
-                                descriptors: [{ uuid: '00002902-0000-1000-8000-00805f9b34fb', handle: 33 }],
-                            },
-                        ],
-                    },
-                    { uuid: '0000180a-0000-1000-8000-00805f9b34fb', handle: 1, characteristics: [] },
-                ],
-            },
-        });
-    });
-
-    it('lets the proxy pass notifications on without writing the CCCD', async () => {
-        await connect();
-        client.sent.length = 0;
-        const answer = command('gatt:subscribe', { gatewayId: 'proxy-og', address: DEVICE, handle: 32 });
-        await tick();
-        client.receive('BluetoothGATTNotifyResponse', m => {
-            m.setAddress(DEVICE_ADDRESS);
-            m.setHandle(32);
-        });
-        expect(await answer).to.deep.equal({ error: null, result: {} });
-        expect(client.sentOf('BluetoothGATTNotifyRequest')).to.deep.equal([
-            { address: DEVICE_ADDRESS, handle: 32, enable: true },
+        }
+        expect(await Promise.all(answers)).to.deep.equal([
+            { ok: true, data: '0101' },
+            { ok: true, data: '0202' },
         ]);
-        // ioBroker.ble2 switches the CCCD on with gatt:writeDescriptor
-        expect(client.sentOf('BluetoothGATTWriteDescriptorRequest')).to.deep.equal([]);
-        expect(client.sentOf('BluetoothGATTGetServicesRequest')).to.deep.equal([]);
     });
 
-    it('writes a descriptor and answers once the proxy confirmed it', async () => {
-        await connect();
-        client.sent.length = 0;
+    it('waits for the confirmation of a write with response', async () => {
+        const { conn } = await connect();
+        client.silent.add('BluetoothGATTWriteRequest');
         let answered = false;
-        const answer = command('gatt:writeDescriptor', {
-            gatewayId: 'proxy-og',
-            address: DEVICE,
-            handle: 33,
-            data: 'AQA=',
-        }).then((result: unknown) => {
+        const answer = radio({ op: 'write', conn, characteristic: 'fff2', data: '01' }).then(result => {
             answered = true;
             return result;
         });
         await tick();
-        expect(client.sentOf('BluetoothGATTWriteDescriptorRequest')).to.deep.equal([
-            { address: DEVICE_ADDRESS, handle: 33, data: 'AQA=' },
-        ]);
         expect(answered).to.equal(false);
         client.receive('BluetoothGATTWriteResponse', m => {
             m.setAddress(DEVICE_ADDRESS);
-            m.setHandle(33);
+            m.setHandle(42);
         });
-        expect(await answer).to.deep.equal({ error: null, result: {} });
+        expect(await answer).to.deep.equal({ ok: true });
     });
 
-    it('rejects data that is not strict base64', async () => {
-        await connect();
-        client.sent.length = 0;
-        // "A" and "==" would decode to zero bytes and be written as an empty value
-        for (const data of ['%%%', 'A', '==', 'AQ=', 'AQ==AQ==', 'A Q==']) {
-            for (const name of ['gatt:write', 'gatt:writeDescriptor']) {
-                const answer = await command(name, {
-                    gatewayId: 'proxy-og',
-                    address: DEVICE,
-                    handle: 33,
-                    data,
-                    withResponse: true,
-                });
-                expect(answer.error?.code, `${name} ${data}`).to.equal('INVALID_PAYLOAD');
-            }
-        }
-        expect(client.sentOf('BluetoothGATTWriteRequest')).to.deep.equal([]);
-        expect(client.sentOf('BluetoothGATTWriteDescriptorRequest')).to.deep.equal([]);
-    });
-
-    it('passes notifications of connected devices on', async () => {
-        await connect();
-        client.receive('BluetoothGATTNotifyDataResponse', m => {
-            m.setAddress(DEVICE_ADDRESS);
-            m.setHandle(32);
-            m.setData(Buffer.from('5501', 'hex'));
-        });
-        client.receive('BluetoothGATTNotifyDataResponse', m => {
-            m.setAddress(OTHER_ADDRESS);
-            m.setHandle(32);
-            m.setData(Buffer.from('01', 'hex'));
-        });
-        expect(adapter.sentWith('gateway:notification').map(m => [m.instance, m.message, m.callback])).to.deep.equal([
-            ['ble.0', { gatewayId: 'proxy-og', address: DEVICE, handle: 32, data: 'VQE=' }, undefined],
-        ]);
-    });
-
-    it('reports a connection the device ended and fails its waiting requests', async () => {
-        await connect();
-        const pending = command('gatt:read', { gatewayId: 'proxy-og', address: DEVICE, handle: 32 });
-        client.connectionResponse(DEVICE_ADDRESS, false, 0, 19);
-
-        expect((await pending).error.code).to.equal('NOT_CONNECTED');
-        expect(adapter.sentWith('gateway:connectionState').map(m => m.message)).to.deep.equal([
-            { gatewayId: 'proxy-og', address: DEVICE, connected: false, error: 19 },
-        ]);
-        expect(
-            (await command('gatt:read', { gatewayId: 'proxy-og', address: DEVICE, handle: 32 })).error.code,
-        ).to.equal('NOT_CONNECTED');
-    });
-
-    it('does not report a connection ioBroker.ble closed itself', async () => {
-        await connect();
-        const answer = command('gatt:disconnect', { gatewayId: 'proxy-og', address: DEVICE });
-        client.closed(DEVICE_ADDRESS);
-        expect(await answer).to.deep.equal({ error: null, result: {} });
-        expect(adapter.sentWith('gateway:connectionState')).to.deep.equal([]);
-        expect(client.sentOf('BluetoothDeviceRequest').at(-1)!.requestType).to.equal(DISCONNECT);
-    });
-
-    it('answers a disconnect even without confirmation', async () => {
-        await connect();
-        const answer = command('gatt:disconnect', { gatewayId: 'proxy-og', address: DEVICE });
-        adapter.expireTimeouts();
-        expect(await answer).to.deep.equal({ error: null, result: {} });
-    });
-
-    /**
-     * Starts gatt:connect for DEVICE
-     *
-     * @param epoch - Start time of ioBroker.ble
-     */
-    const connectAgain = (epoch = 1000): Promise<any> =>
-        command('gatt:connect', { gatewayId: 'proxy-og', address: DEVICE, addressType: 'public', epoch });
-
-    describe('firmware without the list of allocated slots', () => {
-        it('connects again only after the slot report that follows the disconnect', async () => {
-            await connect();
-            const closed = command('gatt:disconnect', { gatewayId: 'proxy-og', address: DEVICE });
-            const answer = connectAgain();
-            await tick();
-            expect(requests().at(-1)).to.deep.equal([DEVICE_ADDRESS, DISCONNECT]);
-
-            // connected:false alone does not free the slot
-            client.connectionResponse(DEVICE_ADDRESS, false);
-            await tick();
-            expect(requests().at(-1)).to.deep.equal([DEVICE_ADDRESS, DISCONNECT]);
-            // The report after it does
-            client.slots(3, 3);
-            expect(await closed).to.deep.equal({ error: null, result: {} });
-            await tick();
-            expect(requests().at(-1)).to.deep.equal([DEVICE_ADDRESS, CONNECT]);
-            client.connectionResponse(DEVICE_ADDRESS, true, 185);
-            expect(await answer).to.deep.equal({ error: null, result: { mtu: 185 } });
-        });
-
-        it('never repeats a disconnect, so no second confirmation can come', async () => {
-            await connect();
-            const closed = command('gatt:disconnect', { gatewayId: 'proxy-og', address: DEVICE });
-            adapter.expireTimeouts();
-            await closed;
-            client.sent.length = 0;
-            now += 10000;
-            const answer = connectAgain();
-            await tick();
-            expect(requests()).to.deep.equal([]);
-            client.closed(DEVICE_ADDRESS);
-            await tick();
-            expect(requests()).to.deep.equal([[DEVICE_ADDRESS, CONNECT]]);
-            client.connectionResponse(DEVICE_ADDRESS, true, 185);
-            expect(await answer).to.deep.equal({ error: null, result: { mtu: 185 } });
-        });
-
-        it('fails a connect when the release of the previous connection is never confirmed', async () => {
-            await connect();
-            const closed = command('gatt:disconnect', { gatewayId: 'proxy-og', address: DEVICE });
-            adapter.expireTimeouts();
-            await closed;
-
-            client.sent.length = 0;
-            const answer = connectAgain();
-            await tick();
-            now += CONNECT_DEADLINE_MS;
-            adapter.expireTimeouts();
-            const result = await answer;
-            expect(result.error.code).to.equal('CONNECT_FAILED');
-            expect(result.error.message).to.include('not confirmed');
-            expect(requests().filter(r => r[1] === CONNECT)).to.deep.equal([]);
-        });
-
-        it('reports a failed connect after a confirmed cleanup as CONNECT_FAILED', async () => {
-            await connect();
-            bridge.handleStateChange('system.adapter.ble.0.alive', { val: false } as ioBroker.State);
-            client.closed(DEVICE_ADDRESS);
-
-            const answer = connectAgain();
-            await tick();
-            client.connectionResponse(DEVICE_ADDRESS, false, 0, 133);
-            const result = await answer;
-            expect(result.error.code).to.equal('CONNECT_FAILED');
-            expect(result.error.message).to.include('133');
-        });
-    });
-
-    describe('firmware with the list of allocated slots', () => {
-        /** Connects DEVICE, the proxy reports its slot allocated */
-        async function connectReported(): Promise<void> {
-            await connect();
-            client.slots(2, 3, [DEVICE_ADDRESS]);
-        }
-
-        it('waits for the release of the slot after the device ended the connection (early false)', async () => {
-            await connectReported();
-            client.sent.length = 0;
-            // DISCONNECT_EVT: connected:false, the slot is still in use
-            client.connectionResponse(DEVICE_ADDRESS, false, 0, 19);
-            expect(adapter.sentWith('gateway:connectionState')).to.have.length(1);
-            expect(client.sentOf('SubscribeBluetoothConnectionsFreeRequest')).to.have.length(1);
-            client.slots(2, 3, [DEVICE_ADDRESS]);
-
-            const answer = connectAgain();
-            await tick();
-            expect(requests()).to.deep.equal([]);
-
-            // CLOSE_EVT: the second connected:false is not taken for the answer to the connect, the slot report frees it
-            client.closed(DEVICE_ADDRESS);
-            await tick();
-            expect(requests()).to.deep.equal([[DEVICE_ADDRESS, CONNECT]]);
-            client.connectionResponse(DEVICE_ADDRESS, true, 185);
-            expect(await answer).to.deep.equal({ error: null, result: { mtu: 185 } });
-        });
-
-        it('never repeats a disconnect, so no second false and slot report can come', async () => {
-            await connectReported();
-            const closed = command('gatt:disconnect', { gatewayId: 'proxy-og', address: DEVICE });
-            adapter.expireTimeouts();
-            await closed;
-
-            client.sent.length = 0;
-            now += 10000;
-            const answer = connectAgain();
-            await tick();
-            // Only the slots are asked for, the disconnect is not sent again
-            expect(requests()).to.deep.equal([]);
-            expect(client.sentOf('SubscribeBluetoothConnectionsFreeRequest')).to.have.length(1);
-            client.closed(DEVICE_ADDRESS);
-            await tick();
-            expect(requests()).to.deep.equal([[DEVICE_ADDRESS, CONNECT]]);
-            client.slots(2, 3, [DEVICE_ADDRESS]);
-            client.connectionResponse(DEVICE_ADDRESS, true, 185);
-            expect(await answer).to.deep.equal({ error: null, result: { mtu: 185 } });
-        });
-
-        it('ignores a false and a free slot report still queued from earlier, before the connect was taken', async () => {
-            await connectReported();
-            const closed = command('gatt:disconnect', { gatewayId: 'proxy-og', address: DEVICE });
-            client.closed(DEVICE_ADDRESS);
-            await closed;
-
-            const answer = connectAgain();
-            await tick();
-            expect(requests().at(-1)).to.deep.equal([DEVICE_ADDRESS, CONNECT]);
-            // An old false and free report arrive after the connect was sent, before the proxy took it
-            client.connectionResponse(DEVICE_ADDRESS, false);
-            client.slots(3, 3);
-            await tick();
-            // Then the proxy reserves the slot for this connect, and it succeeds
-            client.slots(2, 3, [DEVICE_ADDRESS]);
-            client.connectionResponse(DEVICE_ADDRESS, true, 185);
-            expect(await answer).to.deep.equal({ error: null, result: { mtu: 185 } });
-        });
-
-        it('takes connected:false for a failed connect after the allocation, once the slot is reported free', async () => {
-            await connectReported();
-            const closed = command('gatt:disconnect', { gatewayId: 'proxy-og', address: DEVICE });
-            client.closed(DEVICE_ADDRESS);
-            await closed;
-
-            const answer = connectAgain();
-            await tick();
-            client.slots(2, 3, [DEVICE_ADDRESS]);
-            client.connectionResponse(DEVICE_ADDRESS, false, 0, 133);
-            client.slots(3, 3);
-            const result = await answer;
-            expect(result.error.code).to.equal('CONNECT_FAILED');
-            expect(result.error.message).to.include('133');
-        });
-    });
-
-    it('cancels a connect in flight when ioBroker.ble stops and closes it if the proxy completes it', async () => {
-        const answer = connectAgain();
-        client.sent.length = 0;
-        bridge.handleStateChange('system.adapter.ble.0.alive', { val: false } as ioBroker.State);
-        expect((await answer).error.code).to.equal('NOT_CONNECTED');
-        // The request already went to the proxy: it is disconnected right away
-        expect(requests()).to.deep.equal([[DEVICE_ADDRESS, DISCONNECT]]);
-
-        // The proxy connects anyway: disconnected again, the connection must not occupy a slot
-        client.connectionResponse(DEVICE_ADDRESS, true, 185);
-        expect(requests()).to.deep.equal([
-            [DEVICE_ADDRESS, DISCONNECT],
-            [DEVICE_ADDRESS, DISCONNECT],
-        ]);
-        // A new connect waits for the release of the slot
-        const again = connectAgain();
-        await tick();
-        expect(requests()).to.have.length(2);
-        client.closed(DEVICE_ADDRESS);
-        await tick();
-        expect(requests().at(-1)).to.deep.equal([DEVICE_ADDRESS, CONNECT]);
-        client.connectionResponse(DEVICE_ADDRESS, true, 185);
-        expect(await again).to.deep.equal({ error: null, result: { mtu: 185 } });
-    });
-
-    it('lets a new epoch reconnect the same device only after the old attempt was answered and released', async () => {
-        const old = connectAgain(1000);
-        client.sent.length = 0;
-        const fresh = connectAgain(2000);
-        expect((await old).error.code).to.equal('NOT_CONNECTED');
-        await tick();
-        // Only the disconnect of the old attempt, no new connect yet
-        expect(requests()).to.deep.equal([[DEVICE_ADDRESS, DISCONNECT]]);
-
-        // The late answer of the old attempt is not taken for the new one
-        client.connectionResponse(DEVICE_ADDRESS, true, 100);
-        await tick();
-        expect(requests().filter(r => r[1] === CONNECT)).to.deep.equal([]);
-
-        // The release of the slot lets the new connect go out
-        client.closed(DEVICE_ADDRESS);
-        await tick();
-        expect(requests().at(-1)).to.deep.equal([DEVICE_ADDRESS, CONNECT]);
-        client.connectionResponse(DEVICE_ADDRESS, true, 185);
-        expect(await fresh).to.deep.equal({ error: null, result: { mtu: 185 } });
-    });
-
-    it('keeps waiting for the release and connecting within one deadline', async () => {
-        await connect();
-        const closed = command('gatt:disconnect', { gatewayId: 'proxy-og', address: DEVICE });
-        adapter.expireTimeouts();
-        await closed;
-
-        const answer = connectAgain();
-        await tick();
-        // The release takes long: only the rest of the deadline is left for the connect
-        now += CONNECT_DEADLINE_MS - 3000;
-        adapter.timeoutMs.length = 0;
-        client.closed(DEVICE_ADDRESS);
-        await tick();
-        expect(requests().at(-1)).to.deep.equal([DEVICE_ADDRESS, CONNECT]);
-        expect(Math.max(...adapter.timeoutMs)).to.be.at.most(3000);
-        client.connectionResponse(DEVICE_ADDRESS, true, 185);
-        expect(await answer).to.deep.equal({ error: null, result: { mtu: 185 } });
-
-        // Too little time left: no connect is started
-        const closedAgain = command('gatt:disconnect', { gatewayId: 'proxy-og', address: DEVICE });
-        adapter.expireTimeouts();
-        await closedAgain;
-        const late = connectAgain();
-        await tick();
-        now += CONNECT_DEADLINE_MS - 1000;
-        client.closed(DEVICE_ADDRESS);
-        expect((await late).error.code).to.equal('TIMEOUT');
-    });
-
-    it('cancels a connect in flight when the proxy is initialized again', async () => {
-        const answer = connectAgain();
-        bridge.initialized(HOST, deviceInfo('proxy-og', ACTIVE_PROXY_FLAGS));
-        expect((await answer).error.code).to.equal('NOT_CONNECTED');
-    });
-
-    it('refuses commands of other instances', async () => {
-        client.sent.length = 0;
-        const answer = await command(
-            'gatt:connect',
-            { gatewayId: 'proxy-og', address: DEVICE, addressType: 'public', epoch: 1 },
-            'system.adapter.test.0',
-        );
-        expect(answer.error.code).to.equal('INVALID_PAYLOAD');
-        expect(answer.error.message).to.include('ble.0');
-        expect(client.sent).to.deep.equal([]);
-    });
-
-    it('rejects unknown gateways, missing connections and invalid payloads', async () => {
-        expect(
-            (await command('gatt:connect', { gatewayId: 'proxy-x', address: DEVICE, addressType: 'public', epoch: 1 }))
-                .error.code,
-        ).to.equal('UNKNOWN_GATEWAY');
-        expect(
-            (await command('gatt:read', { gatewayId: 'proxy-og', address: DEVICE, handle: 32 })).error.code,
-        ).to.equal('NOT_CONNECTED');
-
-        const valid = { gatewayId: 'proxy-og', address: DEVICE, addressType: 'public', epoch: 1 };
-        for (const [name, message] of [
-            ['gatt:connect', 'a4:c1:38:12:34:56'],
-            ['gatt:connect', { ...valid, gatewayId: 1 }],
-            ['gatt:connect', { ...valid, address: 'A4:C1:38:12:34:56' }],
-            ['gatt:connect', { ...valid, addressType: 'unknown' }],
-            ['gatt:connect', { ...valid, epoch: '1' }],
-            ['gatt:read', { gatewayId: 'proxy-og', address: DEVICE, handle: -1 }],
-            [
-                'gatt:write',
-                { gatewayId: 'proxy-og', address: DEVICE, handle: 32, data: 'not base64!', withResponse: true },
-            ],
-            ['gatt:write', { gatewayId: 'proxy-og', address: DEVICE, handle: 32, data: 'AQ==', withResponse: 'yes' }],
-        ] as const) {
-            expect((await command(name, message)).error.code, JSON.stringify(message)).to.equal('INVALID_PAYLOAD');
-        }
-    });
-
-    it('closes the connections first when ioBroker.ble was restarted', async () => {
-        await connect(DEVICE, DEVICE_ADDRESS, 1000);
-        client.sent.length = 0;
-
-        // Same start time: nothing is closed
-        await connect(OTHER, OTHER_ADDRESS, 1000);
-        expect(client.sentOf('BluetoothDeviceRequest').map(r => r.requestType)).to.deep.equal([
-            pb.BluetoothDeviceRequestType.BLUETOOTH_DEVICE_REQUEST_TYPE_CONNECT_V3_WITHOUT_CACHE,
-        ]);
-
-        client.sent.length = 0;
-        const answer = command('gatt:connect', {
-            gatewayId: 'proxy-og',
-            address: DEVICE,
-            addressType: 'public',
-            epoch: 2000,
-        });
+    // ESPHome sends connected:false before it frees the slot, and ignores a connect to the address until then. The
+    // tests answer the connects and disconnects themselves.
+    describe('connection slots of the proxy', () => {
+        const CONNECT = pb.BluetoothDeviceRequestType.BLUETOOTH_DEVICE_REQUEST_TYPE_CONNECT_V3_WITHOUT_CACHE;
+        const DISCONNECT = pb.BluetoothDeviceRequestType.BLUETOOTH_DEVICE_REQUEST_TYPE_DISCONNECT;
+        const CONNECTED = { ok: true, mtu: 185 };
+        /** The device requests sent to the proxy as [address, request type] */
         const requests = (): unknown[][] =>
             client.sentOf('BluetoothDeviceRequest').map(r => [r.address, r.requestType]);
-        // Only the disconnects: the proxy ignores a connect while it disconnects
-        expect(requests()).to.deep.equal([
-            [DEVICE_ADDRESS, pb.BluetoothDeviceRequestType.BLUETOOTH_DEVICE_REQUEST_TYPE_DISCONNECT],
-            [OTHER_ADDRESS, pb.BluetoothDeviceRequestType.BLUETOOTH_DEVICE_REQUEST_TYPE_DISCONNECT],
-        ]);
-        client.closed(DEVICE_ADDRESS);
-        await tick();
-        expect(requests()).to.have.lengthOf(2);
-        // The connect goes out once every slot of the proxy is released
-        client.closed(OTHER_ADDRESS);
-        await tick();
-        expect(requests().at(-1)).to.deep.equal([
-            DEVICE_ADDRESS,
-            pb.BluetoothDeviceRequestType.BLUETOOTH_DEVICE_REQUEST_TYPE_CONNECT_V3_WITHOUT_CACHE,
-        ]);
-        client.connectionResponse(DEVICE_ADDRESS, true, 185);
-        expect(await answer).to.deep.equal({ error: null, result: { mtu: 185 } });
-        // Closed on purpose: not reported
-        expect(adapter.sentWith('gateway:connectionState')).to.deep.equal([]);
-    });
+        const stopGateway = (): unknown =>
+            bridge.handleStateChange(`${GATEWAY}.alive`, { val: false } as ioBroker.State);
 
-    it('takes the start time from the answer to gateway:announce as well', async () => {
-        adapter.answerAnnounce({ error: null, result: { protocol: 'ble-gateway/1', epoch: 1000 } });
-        await connect(DEVICE, DEVICE_ADDRESS, 1000);
-        client.sent.length = 0;
-        adapter.answerAnnounce({ error: null, result: { protocol: 'ble-gateway/1', epoch: 3000 } });
-        expect(client.sentOf('BluetoothDeviceRequest')).to.deep.equal([
-            {
-                address: DEVICE_ADDRESS,
-                requestType: pb.BluetoothDeviceRequestType.BLUETOOTH_DEVICE_REQUEST_TYPE_DISCONNECT,
-                hasAddressType: false,
-                addressType: 0,
-            },
-        ]);
-    });
+        // Connects DEVICE, the answer comes at once
+        async function connected(address = DEVICE, numeric = DEVICE_ADDRESS): Promise<number> {
+            const answer = connect(address);
+            client.connectionResponse(numeric, true, 185);
+            const result = await answer;
+            expect(result).to.include(CONNECTED);
+            return result.conn;
+        }
 
-    it('closes all connections when ioBroker.ble stops', async () => {
-        await connect();
-        client.sent.length = 0;
-        expect(bridge.handleStateChange('system.adapter.ble.0.alive', { val: true } as ioBroker.State)).to.equal(true);
-        expect(client.sent).to.deep.equal([]);
-        expect(bridge.handleStateChange('system.adapter.ble.0.alive', { val: false } as ioBroker.State)).to.equal(true);
-        expect(client.sentOf('BluetoothDeviceRequest').map(r => r.requestType)).to.deep.equal([
-            pb.BluetoothDeviceRequestType.BLUETOOTH_DEVICE_REQUEST_TYPE_DISCONNECT,
-        ]);
-        expect(bridge.handleStateChange('system.adapter.other.0.alive', { val: false } as ioBroker.State)).to.equal(
-            false,
-        );
-    });
+        // Disconnects DEVICE without waiting for the proxy, the release of the slot stays open
+        async function disconnectUnconfirmed(conn: number): Promise<void> {
+            const closed = radio({ op: 'disconnect', conn });
+            adapter.expireTimeouts();
+            expect(await closed).to.deep.equal({ ok: true });
+        }
 
-    it('reports every open connection when the proxy is lost', async () => {
-        await connect(DEVICE, DEVICE_ADDRESS);
-        await connect(OTHER, OTHER_ADDRESS);
-        const pending = command('gatt:read', { gatewayId: 'proxy-og', address: DEVICE, handle: 32 });
+        beforeEach(() => {
+            heard(OTHER_ADDRESS, 0);
+            client.silent.add('BluetoothDeviceRequest');
+        });
 
-        forwarder.disconnected(HOST);
-        bridge.disconnected(HOST);
+        it('reports a failed connection', async () => {
+            const answer = connect();
+            // An answer for another device does not belong to this request
+            client.connectionResponse(OTHER_ADDRESS, true, 100);
+            client.connectionResponse(DEVICE_ADDRESS, false, 0, 133);
+            expect(await answer).to.deep.equal({ error: `proxy-og could not connect to ${DEVICE} (error 133)` });
+        });
 
-        expect((await pending).error.code).to.equal('NOT_CONNECTED');
-        expect(adapter.sentWith('gateway:connectionState').map(m => m.message.address)).to.deep.equal([DEVICE, OTHER]);
-        // Without the proxy the gateway is unknown
-        expect(
-            (await command('gatt:read', { gatewayId: 'proxy-og', address: DEVICE, handle: 32 })).error.code,
-        ).to.equal('UNKNOWN_GATEWAY');
-    });
+        it('gives up connecting after the timeout and does not leave a half open connection', async () => {
+            const answer = connect();
+            adapter.expireTimeouts();
+            expect((await answer).error).to.be.a('string');
+            expect(requests()).to.deep.equal([
+                [DEVICE_ADDRESS, CONNECT],
+                [DEVICE_ADDRESS, DISCONNECT],
+            ]);
+        });
 
-    it('closes everything and stops announcing on stop()', async () => {
-        await connect();
-        client.sent.length = 0;
-        bridge.stop();
-        expect(client.sentOf('BluetoothDeviceRequest').map(r => r.requestType)).to.deep.equal([
-            pb.BluetoothDeviceRequestType.BLUETOOTH_DEVICE_REQUEST_TYPE_DISCONNECT,
-        ]);
-        expect(fireIntervals()).to.equal(0);
+        it('refuses to connect without a free slot', async () => {
+            client.slots(0, 3);
+            expect(await connect()).to.deep.equal({ error: 'proxy-og has no free connection slot' });
+            expect(requests()).to.deep.equal([]);
+        });
+
+        it('fails the waiting requests of a connection that ends', async () => {
+            const conn = await connected();
+            client.silent.add('BluetoothGATTReadRequest');
+            const pending = radio({ op: 'read', conn, characteristic: 'fff1' });
+            client.connectionResponse(DEVICE_ADDRESS, false, 0, 19);
+            expect(await pending).to.deep.equal({ error: `The connection to ${DEVICE} ended (error 19)` });
+        });
+
+        it('replaces a connection ioBroker.ble-gateway does not know any more', async () => {
+            await connected();
+            client.sent.length = 0;
+            const answer = connect();
+            await tick();
+            expect(requests()).to.deep.equal([[DEVICE_ADDRESS, DISCONNECT]]);
+            client.closed(DEVICE_ADDRESS);
+            await tick();
+            expect(requests().at(-1)).to.deep.equal([DEVICE_ADDRESS, CONNECT]);
+            client.connectionResponse(DEVICE_ADDRESS, true, 185);
+            expect(await answer).to.include(CONNECTED);
+            expect(payloads('radio:disconnected')).to.deep.equal([]);
+        });
+
+        describe('firmware without the list of allocated slots', () => {
+            it('connects again only after the slot report that follows the disconnect', async () => {
+                const closed = radio({ op: 'disconnect', conn: await connected() });
+                const answer = connect();
+                await tick();
+                expect(requests().at(-1)).to.deep.equal([DEVICE_ADDRESS, DISCONNECT]);
+
+                // connected:false alone does not free the slot
+                client.connectionResponse(DEVICE_ADDRESS, false);
+                await tick();
+                expect(requests().at(-1)).to.deep.equal([DEVICE_ADDRESS, DISCONNECT]);
+                // The report after it does
+                client.slots(3, 3);
+                expect(await closed).to.deep.equal({ ok: true });
+                await tick();
+                expect(requests().at(-1)).to.deep.equal([DEVICE_ADDRESS, CONNECT]);
+                client.connectionResponse(DEVICE_ADDRESS, true, 185);
+                expect(await answer).to.include(CONNECTED);
+            });
+
+            it('never repeats a disconnect, so no second confirmation can come', async () => {
+                await disconnectUnconfirmed(await connected());
+                client.sent.length = 0;
+                now += 10000;
+                const answer = connect();
+                await tick();
+                expect(requests()).to.deep.equal([]);
+                client.closed(DEVICE_ADDRESS);
+                await tick();
+                expect(requests()).to.deep.equal([[DEVICE_ADDRESS, CONNECT]]);
+                client.connectionResponse(DEVICE_ADDRESS, true, 185);
+                expect(await answer).to.include(CONNECTED);
+            });
+
+            it('fails a connect when the release of the previous connection is never confirmed', async () => {
+                await disconnectUnconfirmed(await connected());
+                client.sent.length = 0;
+                const answer = connect();
+                await tick();
+                now += CONNECT_TIMEOUT_MS;
+                adapter.expireTimeouts();
+                expect((await answer).error).to.include('has not confirmed yet');
+                expect(requests().filter(r => r[1] === CONNECT)).to.deep.equal([]);
+            });
+
+            it('reports a failed connect after a confirmed cleanup', async () => {
+                await connected();
+                stopGateway();
+                client.closed(DEVICE_ADDRESS);
+
+                const answer = connect();
+                await tick();
+                client.connectionResponse(DEVICE_ADDRESS, false, 0, 133);
+                expect((await answer).error).to.include('error 133');
+            });
+        });
+
+        describe('firmware with the list of allocated slots', () => {
+            /** Connects DEVICE, the proxy reports its slot allocated */
+            async function connectedReported(): Promise<number> {
+                const conn = await connected();
+                client.slots(2, 3, [DEVICE_ADDRESS]);
+                return conn;
+            }
+
+            it('waits for the release of the slot after the device ended the connection (early false)', async () => {
+                await connectedReported();
+                client.sent.length = 0;
+                // DISCONNECT_EVT: connected:false, the slot is still in use
+                client.connectionResponse(DEVICE_ADDRESS, false, 0, 19);
+                expect(payloads('radio:disconnected')).to.have.length(1);
+                expect(client.sentOf('SubscribeBluetoothConnectionsFreeRequest')).to.have.length(1);
+                client.slots(2, 3, [DEVICE_ADDRESS]);
+
+                const answer = connect();
+                await tick();
+                expect(requests()).to.deep.equal([]);
+
+                // CLOSE_EVT: the second connected:false is not taken for the answer to the connect, the slot report
+                // frees it
+                client.closed(DEVICE_ADDRESS);
+                await tick();
+                expect(requests()).to.deep.equal([[DEVICE_ADDRESS, CONNECT]]);
+                client.connectionResponse(DEVICE_ADDRESS, true, 185);
+                expect(await answer).to.include(CONNECTED);
+            });
+
+            it('never repeats a disconnect, so no second false and slot report can come', async () => {
+                await disconnectUnconfirmed(await connectedReported());
+                client.sent.length = 0;
+                now += 10000;
+                const answer = connect();
+                await tick();
+                // Only the slots are asked for, the disconnect is not sent again
+                expect(requests()).to.deep.equal([]);
+                expect(client.sentOf('SubscribeBluetoothConnectionsFreeRequest')).to.have.length(1);
+                client.closed(DEVICE_ADDRESS);
+                await tick();
+                expect(requests()).to.deep.equal([[DEVICE_ADDRESS, CONNECT]]);
+                client.slots(2, 3, [DEVICE_ADDRESS]);
+                client.connectionResponse(DEVICE_ADDRESS, true, 185);
+                expect(await answer).to.include(CONNECTED);
+            });
+
+            it('ignores a false and a free slot report still queued from earlier, before the connect was taken', async () => {
+                const closed = radio({ op: 'disconnect', conn: await connectedReported() });
+                client.closed(DEVICE_ADDRESS);
+                await closed;
+
+                const answer = connect();
+                await tick();
+                expect(requests().at(-1)).to.deep.equal([DEVICE_ADDRESS, CONNECT]);
+                // An old false and free report arrive after the connect was sent, before the proxy took it
+                client.connectionResponse(DEVICE_ADDRESS, false);
+                client.slots(3, 3);
+                await tick();
+                // Then the proxy reserves the slot for this connect, and it succeeds
+                client.slots(2, 3, [DEVICE_ADDRESS]);
+                client.connectionResponse(DEVICE_ADDRESS, true, 185);
+                expect(await answer).to.include(CONNECTED);
+            });
+
+            it('takes connected:false for a failed connect after the allocation, once the slot is reported free', async () => {
+                const closed = radio({ op: 'disconnect', conn: await connectedReported() });
+                client.closed(DEVICE_ADDRESS);
+                await closed;
+
+                const answer = connect();
+                await tick();
+                client.slots(2, 3, [DEVICE_ADDRESS]);
+                client.connectionResponse(DEVICE_ADDRESS, false, 0, 133);
+                client.slots(3, 3);
+                expect((await answer).error).to.include('error 133');
+            });
+        });
+
+        it('cancels a connect in flight when ioBroker.ble-gateway stops and closes it if the proxy completes it', async () => {
+            const answer = connect();
+            client.sent.length = 0;
+            stopGateway();
+            expect((await answer).error).to.include('was cancelled');
+            // The request already went to the proxy: it is disconnected right away
+            expect(requests()).to.deep.equal([[DEVICE_ADDRESS, DISCONNECT]]);
+
+            // The proxy connects anyway: disconnected again, the connection must not occupy a slot
+            client.connectionResponse(DEVICE_ADDRESS, true, 185);
+            expect(requests()).to.deep.equal([
+                [DEVICE_ADDRESS, DISCONNECT],
+                [DEVICE_ADDRESS, DISCONNECT],
+            ]);
+            // A new connect waits for the release of the slot
+            const again = connect();
+            await tick();
+            expect(requests()).to.have.length(2);
+            client.closed(DEVICE_ADDRESS);
+            await tick();
+            expect(requests().at(-1)).to.deep.equal([DEVICE_ADDRESS, CONNECT]);
+            client.connectionResponse(DEVICE_ADDRESS, true, 185);
+            expect(await again).to.include(CONNECTED);
+        });
+
+        it('connects after a restart of ioBroker.ble-gateway once the slots of all its connections are free', async () => {
+            await connected();
+            await connected(OTHER, OTHER_ADDRESS);
+            client.sent.length = 0;
+            stopGateway();
+            const answer = connect();
+            await tick();
+            expect(requests()).to.deep.equal([
+                [DEVICE_ADDRESS, DISCONNECT],
+                [OTHER_ADDRESS, DISCONNECT],
+            ]);
+            client.closed(DEVICE_ADDRESS);
+            await tick();
+            expect(requests()).to.have.length(2);
+            client.closed(OTHER_ADDRESS);
+            await tick();
+            expect(requests().at(-1)).to.deep.equal([DEVICE_ADDRESS, CONNECT]);
+            client.connectionResponse(DEVICE_ADDRESS, true, 185);
+            expect(await answer).to.include(CONNECTED);
+            // Closed on purpose: not reported
+            expect(payloads('radio:disconnected')).to.deep.equal([]);
+        });
+
+        it('keeps waiting for the release and connecting within one deadline', async () => {
+            await disconnectUnconfirmed(await connected());
+            const answer = connect();
+            await tick();
+            // The release takes long: only the rest of the deadline is left for the connect
+            now += CONNECT_TIMEOUT_MS - 3000;
+            adapter.timeoutMs.length = 0;
+            client.closed(DEVICE_ADDRESS);
+            await tick();
+            expect(requests().at(-1)).to.deep.equal([DEVICE_ADDRESS, CONNECT]);
+            expect(Math.max(...adapter.timeoutMs)).to.be.at.most(3000);
+            client.connectionResponse(DEVICE_ADDRESS, true, 185);
+
+            // Too little time left: no connect is started
+            await disconnectUnconfirmed((await answer).conn);
+            const late = connect();
+            await tick();
+            now += CONNECT_TIMEOUT_MS - 1000;
+            client.closed(DEVICE_ADDRESS);
+            expect((await late).error).to.include('No time left');
+        });
+
+        it('cancels a connect in flight when the proxy is initialized again', async () => {
+            const answer = connect();
+            bridge.initialized(HOST, deviceInfo('proxy-og', ACTIVE_PROXY_FLAGS));
+            expect((await answer).error).to.include('was initialized again');
+        });
+
+        it('closes all connections on stop()', async () => {
+            await connected();
+            client.sent.length = 0;
+            bridge.stop();
+            expect(requests()).to.deep.equal([[DEVICE_ADDRESS, DISCONNECT]]);
+        });
     });
 });

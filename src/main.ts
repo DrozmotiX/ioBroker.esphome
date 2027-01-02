@@ -135,9 +135,9 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
     declare private yamlFileManager: YamlFileManager;
     declare private dashboard: Dashboard;
     declare private deviceManagement: EsphomeDeviceManagement;
-    /** Forwards the advertisements of Bluetooth proxies to ioBroker.ble-gateway or ioBroker.ble2, see src/lib/bleForwarder.ts */
+    /** Forwards the advertisements of Bluetooth proxies to ioBroker.ble-gateway, see src/lib/bleForwarder.ts */
     declare private bleForwarder: BleForwarder;
-    /** Connections to BLE devices through Bluetooth proxies for ioBroker.ble2, see src/lib/bleGattBridge.ts */
+    /** Connections to BLE devices through Bluetooth proxies, see src/lib/bleGattBridge.ts */
     declare private bleGattBridge: BleGattBridge;
     /** Last value written to info.connectedDevices, see updateConnectionState() */
     declare private connectedDevicesList: string | undefined;
@@ -1654,8 +1654,8 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
      * @param obj - The message object
      */
     async onMessage(obj: ioBroker.Message): Promise<void> {
-        if (obj.command?.startsWith('gatt:')) {
-            // Commands of ioBroker.ble2 for connections to BLE devices (src/lib/bleGattBridge.ts)
+        if (obj.command === 'radio') {
+            // Commands of ioBroker.ble-gateway for connections to BLE devices (src/lib/bleGattBridge.ts)
             await this.bleGattBridge.handleMessage(obj);
             return;
         }
@@ -1875,7 +1875,7 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
      * @param state - The new state value
      */
     async onStateChange(id: string, state: ioBroker.State | null | undefined): Promise<void> {
-        // The state alive of ioBroker.ble2, see src/lib/bleGattBridge.ts
+        // The state alive of the target of the connections, see src/lib/bleGattBridge.ts
         if (this.bleGattBridge.handleStateChange(id, state)) {
             return;
         }

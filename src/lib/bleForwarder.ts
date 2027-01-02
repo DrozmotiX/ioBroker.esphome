@@ -1,18 +1,15 @@
 import { createHash } from 'node:crypto';
 import type { Client, DeviceInfoResponse } from '@2colors/esphome-native-api';
 
-// Forwards the BLE advertisements ESPHome Bluetooth proxies receive to ioBroker.ble-gateway or ioBroker.ble2.
+// Forwards the BLE advertisements ESPHome Bluetooth proxies receive to ioBroker.ble-gateway, which distributes them to
+// adapters that decode them, e.g. ioBroker.ble (BTHome, Xiaomi, ...):
 //
-// Both accept them from other adapters with the same message:
-// sendTo('ble-gateway.0', 'gateway:advertisements', { gatewayId, items }). ioBroker.ble-gateway distributes them to
-// adapters that decode them, e.g. ioBroker.ble; ioBroker.ble2 decodes them itself (BTHome, Xiaomi, ...).
+//   sendTo('ble-gateway.0', 'radio:advertisements', { gatewayId, items })
+//
 // This adapter owns the API connection to the device, so it is the one that can deliver them. It passes the
 // raw payload on without looking into it; everything that is Bluetooth knowledge stays in the receiving adapters.
 
-/** Command that takes a batch of advertisements, the same for every target */
-export const BLE_GATEWAY_COMMAND = 'gateway:advertisements';
-
-/** The targets accept at most this many advertisements per message */
+/** ioBroker.ble-gateway accepts at most this many advertisements per message */
 export const MAX_ADVERTISEMENTS_PER_MESSAGE = 500;
 
 /** Bit of bluetoothProxyFeatureFlags: the device sends advertisements as raw payload (ESPHome 2023.6.0 and newer) */
@@ -21,7 +18,10 @@ const FEATURE_RAW_ADVERTISEMENTS = 1 << 5;
 /** Type of the API message with a batch of raw advertisements */
 const RAW_ADVERTISEMENTS_MESSAGE = 'BluetoothLERawAdvertisementsResponse';
 
-/** An advertisement as the targets expect it */
+/** So many BLE devices are remembered with their kind of address. Phones change theirs every few minutes. */
+export const MAX_ADDRESS_TYPES = 2000;
+
+/** An advertisement as ioBroker.ble-gateway expects it */
 export interface GatewayAdvertisement {
     /** MAC address of the sending BLE device in lowercase with colons */
     address: string;
@@ -33,7 +33,7 @@ export interface GatewayAdvertisement {
     data: string;
 }
 
-/** Payload of the "gateway:advertisements" message */
+/** Payload of the message with advertisements */
 export interface GatewayAdvertisementsMessage {
     /** Identifies the proxy within this instance, see gatewayId() */
     gatewayId: string;
@@ -90,8 +90,7 @@ const defaultOptions: BleForwarderOptions = {
 };
 
 /**
- * The instance the advertisements are forwarded to: of ioBroker.ble-gateway, ioBroker.ble2 or ioBroker.ble, which take
- * the same message.
+ * The instance of ioBroker.ble-gateway the advertisements are forwarded to
  *
  * @param setting - Value of the setting "bleForwardInstance", e.g. "ble-gateway.0"
  * @returns The instance, null when forwarding is disabled
@@ -101,7 +100,7 @@ export function bleTargetInstance(setting: unknown): string | null {
         return null;
     }
     const instance = setting.trim().replace(/^system\.adapter\./, '');
-    return /^(?:ble-gateway|ble2?)\.\d+$/.test(instance) ? instance : null;
+    return /^ble-gateway\.\d+$/.test(instance) ? instance : null;
 }
 
 /**
@@ -219,6 +218,8 @@ export class BleForwarder {
     /** Devices by host (IP address) */
     private readonly gateways = new Map<string, Gateway>();
     private heartbeatTimer: unknown;
+    /** Kind of the address of the BLE devices received, the one heard last at the end */
+    private readonly addressTypes = new Map<string, 'public' | 'random'>();
 
     /** Instance the advertisements go to, see bleTargetInstance(); null when forwarding is disabled */
     public readonly target: string | null;
@@ -309,8 +310,8 @@ export class BleForwarder {
             [...this.gateways.values()].find(other => other !== gateway && other.id === candidate);
         const clash = taken(id);
         if (clash) {
-            // Two proxies with the same name would be one gateway for the target, in ioBroker.ble2 they would get each
-            // other's commands. The fallback keeps its suffix when the name is cut to 64 characters, and gets a number if it is taken itself.
+            // Two proxies with the same name would be one gateway for ioBroker.ble-gateway and get each other's commands.
+            // The fallback keeps its suffix when the name is cut to 64 characters, and gets a number if it is taken itself.
             const name = id;
             const unique = (suffix: string): string => `${name.slice(0, Math.max(1, 64 - suffix.length))}${suffix}`;
             // At most 24 characters for the host, a longer one (e.g. a DNS name) becomes a short hash of it
@@ -392,6 +393,15 @@ export class BleForwarder {
         return this.listGateways().find(gateway => gateway.gatewayId === gatewayId);
     }
 
+    /**
+     * Kind of the address of a BLE device, needed to connect to it. Undefined if no proxy received the device.
+     *
+     * @param address - MAC address in lowercase with colons
+     */
+    public addressType(address: string): 'public' | 'random' | undefined {
+        return this.addressTypes.get(address);
+    }
+
     /** Stops forwarding. To be called before the clients are disconnected. */
     public stop(): void {
         if (this.heartbeatTimer !== undefined) {
@@ -427,6 +437,7 @@ export class BleForwarder {
                 // BLE devices repeat their advertisement several times a second. Within one batch the same
                 // payload of the same device is sent once, with the signal strength measured last.
                 gateway.queue.set(`${item.address}|${item.data}`, item);
+                this.rememberAddressType(item.address, item.addressType);
             }
         }
 
@@ -437,6 +448,21 @@ export class BleForwarder {
                 gateway.flushTimer = undefined;
                 this.flush(gateway);
             }, this.options.flushIntervalMs);
+        }
+    }
+
+    /**
+     * @param address - MAC address in lowercase with colons
+     * @param addressType - Kind of the address
+     */
+    private rememberAddressType(address: string, addressType: GatewayAdvertisement['addressType']): void {
+        if (addressType === 'unknown') {
+            return;
+        }
+        this.addressTypes.delete(address);
+        this.addressTypes.set(address, addressType);
+        if (this.addressTypes.size > MAX_ADDRESS_TYPES) {
+            this.addressTypes.delete(this.addressTypes.keys().next().value!);
         }
     }
 
@@ -481,7 +507,7 @@ export class BleForwarder {
         }
         gateway.lastSent = this.options.now();
         try {
-            this.adapter.sendTo(this.target, BLE_GATEWAY_COMMAND, { gatewayId: gateway.id, items });
+            this.adapter.sendTo(this.target, 'radio:advertisements', { gatewayId: gateway.id, items });
         } catch (error) {
             this.adapter.log.debug(
                 `Could not forward BLE advertisements to ${this.target}: ${error instanceof Error ? error.message : String(error)}`,
