@@ -18,6 +18,7 @@ Single-file adapter (`src/main.ts`, ~2700 lines) extending `@iobroker/adapter-co
 | `src/lib/dashboardRequirements.ts` | Python requirements of the dashboard (ESPHome, Pillow, ESPHome Device Builder)     |
 | `src/lib/deviceManagement.ts`      | ioBroker device manager (`@iobroker/dm-utils`): list / add / edit / delete devices |
 | `src/lib/discoveryOptions.ts`      | Options of the MDNS discovery for the listening address (IPv4 or IPv6 interface)   |
+| `src/lib/connectTimeout.ts`        | Limit for the time a device may take to accept a connection                        |
 | `src/lib/bleForwarder.ts`          | Forwards BLE advertisements of Bluetooth proxies to ioBroker.ble-gateway           |
 | `src/lib/bleGattBridge.ts`         | Connections to BLE devices through Bluetooth proxies for ioBroker.ble-gateway      |
 

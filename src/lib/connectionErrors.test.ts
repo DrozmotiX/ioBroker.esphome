@@ -23,7 +23,7 @@ describe('adapter: connection errors are logged once per outage', () => {
 
     /** Stands in for the library Client: no network, errors are emitted by the test */
     class FakeClient extends EventEmitter {
-        public connection = new EventEmitter();
+        public connection = Object.assign(new EventEmitter(), { frameHelper: { socket: new EventEmitter() } });
 
         constructor() {
             super();

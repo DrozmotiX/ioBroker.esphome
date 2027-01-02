@@ -36,7 +36,7 @@
     "hlpInputEncryptionKey": "提供设备特定的加密密钥（首选）",
     "hlpOfflineNotifications": "先前在线的设备在设定时间内持续离线时，发送一条 ioBroker 通知。",
     "hlpPillowVersion": "选择要使用的 Pillow 版本",
-    "hlpPingAttempts": "在设备被视为离线之前连续失败的 Ping 次数（默认：1）",
+    "hlpPingAttempts": "在设备被视为离线之前连续失败的 Ping 次数（默认：3）",
     "hlpPingInterval": "对已连接设备执行 Ping 以检查其是否仍在线的频率（默认：5）",
     "hlpReconnectInterval": "在重试连接离线设备之前等待的时间（默认：30）",
     "hlpResetPythonEnv": "删除集成的 ESPHome Dashboard 的 Python 环境。下次启动适配器时会重新安装。如果仪表板因安装损坏而无法启动，请使用此功能。",

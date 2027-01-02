@@ -25,6 +25,7 @@ import {
 } from './lib/connectionState';
 import { BleForwarder, bleTargetInstance } from './lib/bleForwarder';
 import { BleGattBridge } from './lib/bleGattBridge';
+import { limitConnectTime } from './lib/connectTimeout';
 import Dashboard from './lib/dashboard';
 import { discoveryOptions } from './lib/discoveryOptions';
 import EsphomeDeviceManagement, {
@@ -415,7 +416,7 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
             // Sanitize to sensible minimums to avoid hammering devices with a 0s interval.
             const reconnectInterval = Math.max(1, Number(this.config.reconnectInterval) || 30) * 1000;
             const pingInterval = Math.max(1, Number(this.config.pingInterval) || 5) * 1000;
-            const pingAttempts = Math.max(1, Number(this.config.pingAttempts) || 1);
+            const pingAttempts = Math.max(1, Number(this.config.pingAttempts) || 3);
 
             // Generic client settings
             const clientSettings: ClientConfig = {
@@ -445,6 +446,7 @@ class Esphome extends utils.Adapter implements EsphomeDeviceSource {
             // Start connection to a client, if connection fails process wil try to reconnect every "reconnection"
             // interval setting until clientDetails[host].client.disconnect() is called
             clientDetails[host].client = new Client(clientSettings);
+            limitConnectTime(clientDetails[host].client.connection.frameHelper.socket, host, this);
             let unreadableFrameLogged = false;
 
             // Handlers wait for the database, and requests of the client can still fail after its disconnect. The

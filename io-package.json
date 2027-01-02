@@ -198,7 +198,7 @@
     "offlineNotificationDelay": 120,
     "reconnectInterval": 30,
     "pingInterval": 5,
-    "pingAttempts": 1,
+    "pingAttempts": 3,
     "autodiscovery": true,
     "discoveryListeningAddress": "0.0.0.0",
     "configStates": false,

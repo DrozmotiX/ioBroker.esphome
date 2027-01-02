@@ -36,7 +36,7 @@
     "hlpInputEncryptionKey": "Podaj klucz szyfrowania specyficzny dla urządzenia (preferowany)",
     "hlpOfflineNotifications": "Wysyła jedno powiadomienie ioBroker, gdy wcześniej dostępne urządzenie pozostaje offline przez ustawiony czas.",
     "hlpPillowVersion": "Wybierz, która wersja Pillow ma być używana",
-    "hlpPingAttempts": "Liczba kolejnych nieudanych pingów, zanim urządzenie zostanie uznane za offline (domyślnie: 1)",
+    "hlpPingAttempts": "Liczba kolejnych nieudanych pingów, zanim urządzenie zostanie uznane za offline (domyślnie: 3)",
     "hlpPingInterval": "Jak często połączone urządzenie jest pingowane, aby sprawdzić, czy nadal jest online (domyślnie: 5)",
     "hlpReconnectInterval": "Czas oczekiwania przed ponowną próbą połączenia z urządzeniem offline (domyślnie: 30)",
     "hlpResetPythonEnv": "Usuwa środowisko Python zintegrowanego ESPHome Dashboard. Zostanie ono ponownie zainstalowane przy następnym uruchomieniu adaptera. Użyj, jeśli dashboard nie uruchamia się z powodu uszkodzonej instalacji.",
