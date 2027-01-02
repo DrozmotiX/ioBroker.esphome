@@ -62,7 +62,7 @@ exports.runTests = function (suite) {
     // Runs always: the Bluetooth proxy is a fake device speaking the native API, no receiving adapter is needed
     ble_forwarding_tests.runTests(suite);
 
-    // Runs always: the same fake Bluetooth proxy, connections to BLE devices in the name of ioBroker.ble2
+    // Runs always: the same fake Bluetooth proxy, connections to BLE devices in the name of ioBroker.ble-gateway
     ble_gatt_tests.runTests(suite);
 
     // Runs always: the same fake device, announcing a camera

@@ -2,7 +2,6 @@ import type { Client, DeviceInfoResponse } from '@2colors/esphome-native-api';
 import { expect } from 'chai';
 import { EventEmitter } from 'node:events';
 import {
-    advertisementsCommand,
     BleForwarder,
     MAX_ADDRESS_TYPES,
     MAX_ADVERTISEMENTS_PER_MESSAGE,
@@ -159,14 +158,6 @@ class FakeAdapter implements BleForwarderAdapter {
 
 describe('lib/bleForwarder', () => {
     describe('bleTargetInstance()', () => {
-        it('accepts an instance of ioBroker.ble', () => {
-            expect(bleTargetInstance('ble.0')).to.equal('ble.0');
-            expect(bleTargetInstance(' ble.12 ')).to.equal('ble.12');
-            expect(bleTargetInstance('system.adapter.ble.1')).to.equal('ble.1');
-            expect(bleTargetInstance('ble2.0')).to.equal('ble2.0');
-            expect(bleTargetInstance('system.adapter.ble2.3')).to.equal('ble2.3');
-        });
-
         it('accepts an instance of ioBroker.ble-gateway', () => {
             expect(bleTargetInstance('ble-gateway.0')).to.equal('ble-gateway.0');
             expect(bleTargetInstance(' ble-gateway.12 ')).to.equal('ble-gateway.12');
@@ -177,12 +168,8 @@ describe('lib/bleForwarder', () => {
             for (const setting of [
                 '',
                 '_none',
-                'ble',
-                'ble.x',
-                'ble3.0',
-                'ble2',
                 'esphome.0',
-                'ble.0.1',
+                'ble.0',
                 'ble-gateway',
                 'ble-gateway.x',
                 'ble-gateway2.0',
@@ -275,7 +262,7 @@ describe('lib/bleForwarder', () => {
             expect(gatewayId('proxy-og', HOST)).to.equal('proxy-og');
         });
 
-        it('only returns characters ioBroker.ble accepts', () => {
+        it('only returns characters ioBroker.ble-gateway accepts', () => {
             expect(gatewayId('Wohnzimmer Proxy (OG)', HOST)).to.equal('Wohnzimmer_Proxy__OG_');
             expect(gatewayId('küche', HOST)).to.equal('k_che');
             expect(gatewayId('a'.repeat(80), HOST)).to.have.length(64);
@@ -303,7 +290,7 @@ describe('lib/bleForwarder', () => {
         beforeEach(() => {
             adapter = new FakeAdapter();
             client = new FakeClient();
-            forwarder = new BleForwarder(adapter, 'ble.0', { now: () => 1000 });
+            forwarder = new BleForwarder(adapter, 'ble-gateway.0', { now: () => 1000 });
         });
 
         it('does nothing while forwarding is disabled', () => {
@@ -330,40 +317,15 @@ describe('lib/bleForwarder', () => {
             forwarder.initialized(HOST, deviceInfo('proxy-og', PROXY_FLAGS));
 
             expect(client.connection.subscribed).to.equal(1);
-            // An empty batch: ioBroker.ble knows the gateway, even if no BLE device is in range
+            // An empty batch: ioBroker.ble-gateway knows the gateway, even if no BLE device is in range
             expect(adapter.sent).to.deep.equal([
-                { instance: 'ble.0', command: 'gateway:advertisements', message: { gatewayId: 'proxy-og', items: [] } },
+                {
+                    instance: 'ble-gateway.0',
+                    command: 'radio:advertisements',
+                    message: { gatewayId: 'proxy-og', items: [] },
+                },
             ]);
-            expect(adapter.infos.join('\n')).to.include('proxy-og').and.to.include('ble.0');
-        });
-
-        it('sends ioBroker.ble-gateway the same payload as ioBroker.ble2, as radio:advertisements', () => {
-            const sentTo = (target: string): FakeAdapter['sent'] => {
-                let now = 0;
-                const targetAdapter = new FakeAdapter();
-                const targetClient = new FakeClient();
-                const targetForwarder = new BleForwarder(targetAdapter, target, { now: () => now });
-                targetForwarder.attach(HOST, targetClient.asClient());
-                targetForwarder.initialized(HOST, deviceInfo('proxy-og', PROXY_FLAGS));
-                targetClient.receive(
-                    rawAdvertisementsMessage([{ address: 0xa4c138123456, rssi: -67, hex: BTHOME_HEX }]),
-                );
-                targetAdapter.runTimeouts();
-                now = 30000;
-                targetAdapter.runIntervals();
-                targetForwarder.stop();
-                expect(targetAdapter.sent.every(entry => entry.instance === target)).to.equal(true);
-                return targetAdapter.sent;
-            };
-
-            const toGateway = sentTo('ble-gateway.0');
-            // Announced, one advertisement, still there
-            expect(toGateway.map(entry => entry.message.items.length)).to.deep.equal([0, 1, 0]);
-            const toBle2 = sentTo('ble2.0');
-            expect(toGateway.map(entry => entry.message)).to.deep.equal(toBle2.map(entry => entry.message));
-            expect(toGateway.every(entry => entry.command === 'radio:advertisements')).to.equal(true);
-            expect(toBle2.every(entry => entry.command === 'gateway:advertisements')).to.equal(true);
-            expect(advertisementsCommand('ble.0')).to.equal('gateway:advertisements');
+            expect(adapter.infos.join('\n')).to.include('proxy-og').and.to.include('ble-gateway.0');
         });
 
         it('remembers the kind of the addresses received last', () => {
@@ -424,8 +386,8 @@ describe('lib/bleForwarder', () => {
 
             expect(adapter.sent).to.deep.equal([
                 {
-                    instance: 'ble.0',
-                    command: 'gateway:advertisements',
+                    instance: 'ble-gateway.0',
+                    command: 'radio:advertisements',
                     message: {
                         gatewayId: 'proxy-og',
                         items: [
@@ -467,7 +429,7 @@ describe('lib/bleForwarder', () => {
             ]);
         });
 
-        it('never sends more advertisements in a message than ioBroker.ble accepts', () => {
+        it('never sends more advertisements in a message than ioBroker.ble-gateway accepts', () => {
             connectProxy();
 
             const advertisements = [];
@@ -515,11 +477,11 @@ describe('lib/bleForwarder', () => {
             expect(adapter.batches).to.have.length(1);
         });
 
-        it('keeps a gateway that receives nothing known to ioBroker.ble', () => {
+        it('keeps a gateway that receives nothing known to ioBroker.ble-gateway', () => {
             let now = 1000;
-            forwarder = new BleForwarder(adapter, 'ble.0', { now: () => now });
+            forwarder = new BleForwarder(adapter, 'ble-gateway.0', { now: () => now });
             connectProxy();
-            // Checked every 10 s: never more than 40 s between two messages, ioBroker.ble2 waits 60 s
+            // Checked every 10 s: never more than 40 s between two messages, ioBroker.ble-gateway waits 60 s
             expect([...adapter.intervals.values()].map(timer => timer.ms)).to.deep.equal([10000]);
 
             // Something was sent recently: nothing to do

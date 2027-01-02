@@ -1,34 +1,15 @@
 import { createHash } from 'node:crypto';
 import type { Client, DeviceInfoResponse } from '@2colors/esphome-native-api';
 
-// Forwards the BLE advertisements ESPHome Bluetooth proxies receive to ioBroker.ble-gateway or ioBroker.ble2.
+// Forwards the BLE advertisements ESPHome Bluetooth proxies receive to ioBroker.ble-gateway, which distributes them to
+// adapters that decode them, e.g. ioBroker.ble (BTHome, Xiaomi, ...):
 //
-// Both accept them from other adapters with the same payload:
-// sendTo('ble-gateway.0', 'radio:advertisements', { gatewayId, items }). Only the command of ioBroker.ble2 has another
-// name, 'gateway:advertisements'. ioBroker.ble-gateway distributes them to adapters that decode them, e.g.
-// ioBroker.ble; ioBroker.ble2 decodes them itself (BTHome, Xiaomi, ...).
+//   sendTo('ble-gateway.0', 'radio:advertisements', { gatewayId, items })
+//
 // This adapter owns the API connection to the device, so it is the one that can deliver them. It passes the
 // raw payload on without looking into it; everything that is Bluetooth knowledge stays in the receiving adapters.
 
-/**
- * Whether the target is an instance of ioBroker.ble-gateway. Otherwise it is one of ioBroker.ble2.
- *
- * @param target - Instance, see bleTargetInstance()
- */
-export function isBleGateway(target: string | null): boolean {
-    return !!target?.startsWith('ble-gateway.');
-}
-
-/**
- * Command that takes a batch of advertisements
- *
- * @param target - Instance, see bleTargetInstance()
- */
-export function advertisementsCommand(target: string): string {
-    return isBleGateway(target) ? 'radio:advertisements' : 'gateway:advertisements';
-}
-
-/** The targets accept at most this many advertisements per message */
+/** ioBroker.ble-gateway accepts at most this many advertisements per message */
 export const MAX_ADVERTISEMENTS_PER_MESSAGE = 500;
 
 /** Bit of bluetoothProxyFeatureFlags: the device sends advertisements as raw payload (ESPHome 2023.6.0 and newer) */
@@ -40,7 +21,7 @@ const RAW_ADVERTISEMENTS_MESSAGE = 'BluetoothLERawAdvertisementsResponse';
 /** So many BLE devices are remembered with their kind of address. Phones change theirs every few minutes. */
 export const MAX_ADDRESS_TYPES = 2000;
 
-/** An advertisement as the targets expect it */
+/** An advertisement as ioBroker.ble-gateway expects it */
 export interface GatewayAdvertisement {
     /** MAC address of the sending BLE device in lowercase with colons */
     address: string;
@@ -109,8 +90,7 @@ const defaultOptions: BleForwarderOptions = {
 };
 
 /**
- * The instance the advertisements are forwarded to: of ioBroker.ble-gateway, ioBroker.ble2 or ioBroker.ble, which take
- * the same message.
+ * The instance of ioBroker.ble-gateway the advertisements are forwarded to
  *
  * @param setting - Value of the setting "bleForwardInstance", e.g. "ble-gateway.0"
  * @returns The instance, null when forwarding is disabled
@@ -120,7 +100,7 @@ export function bleTargetInstance(setting: unknown): string | null {
         return null;
     }
     const instance = setting.trim().replace(/^system\.adapter\./, '');
-    return /^(?:ble-gateway|ble2?)\.\d+$/.test(instance) ? instance : null;
+    return /^ble-gateway\.\d+$/.test(instance) ? instance : null;
 }
 
 /**
@@ -330,8 +310,8 @@ export class BleForwarder {
             [...this.gateways.values()].find(other => other !== gateway && other.id === candidate);
         const clash = taken(id);
         if (clash) {
-            // Two proxies with the same name would be one gateway for the target, in ioBroker.ble2 they would get each
-            // other's commands. The fallback keeps its suffix when the name is cut to 64 characters, and gets a number if it is taken itself.
+            // Two proxies with the same name would be one gateway for ioBroker.ble-gateway and get each other's commands.
+            // The fallback keeps its suffix when the name is cut to 64 characters, and gets a number if it is taken itself.
             const name = id;
             const unique = (suffix: string): string => `${name.slice(0, Math.max(1, 64 - suffix.length))}${suffix}`;
             // At most 24 characters for the host, a longer one (e.g. a DNS name) becomes a short hash of it
@@ -527,7 +507,7 @@ export class BleForwarder {
         }
         gateway.lastSent = this.options.now();
         try {
-            this.adapter.sendTo(this.target, advertisementsCommand(this.target), { gatewayId: gateway.id, items });
+            this.adapter.sendTo(this.target, 'radio:advertisements', { gatewayId: gateway.id, items });
         } catch (error) {
             this.adapter.log.debug(
                 `Could not forward BLE advertisements to ${this.target}: ${error instanceof Error ? error.message : String(error)}`,

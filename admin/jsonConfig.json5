@@ -257,14 +257,13 @@
 							"size": 1
 						},
 
-						// Instance of ioBroker.ble-gateway or ioBroker.ble2 that receives the BLE advertisements of the Bluetooth
-						// proxies (src/lib/bleForwarder.ts). Stored as "ble-gateway.0", empty = not forwarded.
-						// "adapters" only works without "adapter".
+						// Instance of ioBroker.ble-gateway that receives the BLE advertisements of the Bluetooth proxies
+						// (src/lib/bleForwarder.ts). Stored as "ble-gateway.0", empty = not forwarded.
 						"bleForwardInstance": {
 							"newLine": true,
 							"type": "instance",
 							"expertMode": true,
-							"adapters": ["ble-gateway", "ble2"],
+							"adapter": "ble-gateway",
 							"allowDeactivate": true,
 							"xs": 12,
 							"sm": 12,
