@@ -2,8 +2,9 @@ import type { Client, DeviceInfoResponse } from '@2colors/esphome-native-api';
 import { pb } from '@2colors/esphome-native-api/lib/utils/messages';
 import { macFromAddress, type BleForwarder } from './bleForwarder';
 
-// Connections to BLE devices through Bluetooth proxies, for ioBroker.ble2 ("ioBroker.ble" below). Not available with
-// ioBroker.ble-gateway as target, see BleGattBridge.target.
+// Connections to BLE devices through Bluetooth proxies, for ioBroker.ble2 ("ioBroker.ble" below). With
+// ioBroker.ble-gateway as target its subclass BleRadioBridge (bleRadioBridge.ts) is used: the same connections, other
+// messages.
 //
 // ioBroker.ble decides which device to connect to through which gateway and sends the "gatt:*" commands of
 // its gateway interface "ble-gateway/1" to this adapter, which owns the API connection to the proxies.
@@ -57,7 +58,7 @@ export const WRITE_SEQUENCE_DEADLINE_MS = 25000;
 /** How long ioBroker.ble may take to answer "gateway:announce" */
 const ANNOUNCE_ANSWER_TIMEOUT_MS = 10000;
 
-const MAC_REGEX = /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/;
+export const MAC_REGEX = /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/;
 /** Strict base64: whole groups of four characters, padding only at the end. "A" or "==" are rejected. */
 const BASE64_REGEX = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
@@ -141,7 +142,7 @@ export interface BleGattBridgeAdapter {
 }
 
 /** A message as the client library emits it after mapping (lib/utils/mapMessageByType.js) */
-type ApiMessage = Record<string, unknown>;
+export type ApiMessage = Record<string, unknown>;
 
 interface RawDescriptor {
     uuid?: string;
@@ -159,11 +160,23 @@ interface RawService extends RawDescriptor {
 }
 
 /** An open connection to a BLE device */
-interface BleConnection {
+export interface BleConnection {
     /** MAC address in lowercase with colons */
     mac: string;
     /** Requests waiting for the proxy: called when the connection ends */
     pending: Set<(error: GatewayError) => void>;
+    /** What ioBroker.ble-gateway knows about it, see BleRadioBridge */
+    radio?: RadioConnection;
+}
+
+/** What BleRadioBridge remembers of a connection, as ioBroker.ble-gateway sends neither address nor handles */
+export interface RadioConnection {
+    /** Number of the connection */
+    conn: number;
+    /** The services of the device */
+    services: GattServiceInfo[];
+    /** Handles of the characteristics subscribed without writing the CCCD */
+    passive: Set<number>;
 }
 
 /** A connection attempt of ioBroker.ble2 */
@@ -192,11 +205,16 @@ interface Release {
 }
 
 /** A proxy that can connect */
-interface ProxyState {
+export interface ProxyState {
+    /** IP address of the proxy */
     host: string;
+    /** Client of the proxy */
     client: Client;
+    /** ID of the proxy as gateway */
     gatewayId: string;
+    /** Connection slots that are free, as the proxy reported them last */
     freeSlots?: number;
+    /** All connection slots */
     slotLimit?: number;
     /** Open connections by address (48 bit number) */
     connections: Map<number, BleConnection>;
@@ -211,14 +229,22 @@ interface ProxyState {
 }
 
 /** A validated gatt:* command */
-interface GattCommand {
+export interface GattCommand {
+    /** ID of the proxy */
     gatewayId: string;
+    /** MAC address of the BLE device in lowercase with colons */
     mac: string;
+    /** The same as 48 bit number */
     address: number;
+    /** Handle of the characteristic or descriptor */
     handle: number;
+    /** The value to write */
     data: Buffer;
+    /** Whether the device confirms the write */
     withResponse: boolean;
+    /** 0 = public, 1 = random */
     addressType: number;
+    /** Start time of ioBroker.ble */
     epoch: number;
     /** The values of gatt:writeSequence */
     sequence: Buffer[];
@@ -233,6 +259,27 @@ interface GattCommand {
  */
 function addressFromMac(mac: string): number {
     return parseInt(mac.replace(/:/g, ''), 16);
+}
+
+/**
+ * A command with nothing but the device it is for
+ *
+ * @param gatewayId - ID of the proxy
+ * @param mac - MAC address in lowercase with colons
+ */
+export function commandFor(gatewayId: string, mac: string): GattCommand {
+    return {
+        gatewayId,
+        mac,
+        address: addressFromMac(mac),
+        handle: 0,
+        data: Buffer.alloc(0),
+        withResponse: true,
+        addressType: 0,
+        epoch: 0,
+        sequence: [],
+        readAfter: false,
+    };
 }
 
 /**
@@ -272,10 +319,10 @@ export function toServiceInfo(services: RawService[]): GattServiceInfo[] {
  * Answers the gatt:* commands of ioBroker.ble with the Bluetooth proxies that can connect, and announces them
  */
 export class BleGattBridge {
-    private readonly adapter: BleGattBridgeAdapter;
-    private readonly forwarder: BleForwarder;
+    protected readonly adapter: BleGattBridgeAdapter;
+    protected readonly forwarder: BleForwarder;
     /** Proxies that can connect, by host */
-    private readonly proxies = new Map<string, ProxyState>();
+    protected readonly proxies = new Map<string, ProxyState>();
     /** Clients the listeners are registered on */
     private readonly listening = new WeakSet<Client>();
     private announceTimer: unknown;
@@ -291,7 +338,7 @@ export class BleGattBridge {
     public constructor(
         adapter: BleGattBridgeAdapter,
         forwarder: BleForwarder,
-        private readonly now: () => number = () => Date.now(),
+        protected readonly now: () => number = () => Date.now(),
     ) {
         this.adapter = adapter;
         this.forwarder = forwarder;
@@ -302,13 +349,11 @@ export class BleGattBridge {
     }
 
     /**
-     * The instance of ioBroker.ble, null when forwarding is disabled. Also null with ioBroker.ble-gateway as target:
-     * it only takes advertisements and does not answer "gateway:announce". Without a target the bridge does nothing
-     * and refuses every gatt:* command.
+     * The instance the connections are for, null when forwarding is disabled. Without a target the bridge does nothing
+     * and refuses every command.
      */
-    private get target(): string | null {
-        const { target } = this.forwarder;
-        return target?.startsWith('ble-gateway.') ? null : target;
+    protected get target(): string | null {
+        return this.forwarder.target;
     }
 
     /**
@@ -383,7 +428,7 @@ export class BleGattBridge {
      */
     private dropProxy(proxy: ProxyState, message: string): void {
         for (const connection of proxy.connections.values()) {
-            this.reportEnded(proxy, connection);
+            this.reportEnded(proxy, connection, message);
             this.abortPending(connection, message);
         }
         proxy.connections.clear();
@@ -450,7 +495,7 @@ export class BleGattBridge {
     /**
      * Sends "gateway:announce" with all proxies that forward advertisements
      */
-    private announce(): void {
+    protected announce(): void {
         const target = this.target;
         if (!target) {
             return;
@@ -709,9 +754,10 @@ export class BleGattBridge {
      *
      * @param proxy - The proxy
      * @param connection - The connection
+     * @param _reason - Why, as text
      * @param errorCode - Error code the proxy reported
      */
-    private reportEnded(proxy: ProxyState, connection: BleConnection, errorCode?: number): void {
+    protected reportEnded(proxy: ProxyState, connection: BleConnection, _reason: string, errorCode?: number): void {
         if (!this.target) {
             return;
         }
@@ -794,8 +840,10 @@ export class BleGattBridge {
                 // connect to the address waits
                 proxy.connections.delete(address);
                 this.adapter.log.debug(`${proxy.gatewayId} lost the connection to ${bleConnection.mac}`);
-                this.reportEnded(proxy, bleConnection, typeof message.error === 'number' ? message.error : undefined);
-                this.abortPending(bleConnection, `The connection to ${bleConnection.mac} ended`);
+                const error = typeof message.error === 'number' && message.error ? message.error : undefined;
+                const reason = `The connection to ${bleConnection.mac} ended${error ? ` (error ${error})` : ''}`;
+                this.reportEnded(proxy, bleConnection, reason, error);
+                this.abortPending(bleConnection, reason);
                 this.release(proxy, address).sawFalse = true;
             } else if (release) {
                 release.sawFalse = true;
@@ -810,20 +858,34 @@ export class BleGattBridge {
 
         connection.on('message.BluetoothGATTNotifyDataResponse', (message: ApiMessage) => {
             const proxy = this.proxies.get(host);
-            const target = this.target;
-            if (!proxy || proxy.client !== client || !target) {
+            if (!proxy || proxy.client !== client) {
                 return;
             }
             const bleConnection = proxy.connections.get(Number(message.address));
             if (!bleConnection || typeof message.data !== 'string') {
                 return;
             }
-            this.adapter.sendTo(target, 'gateway:notification', {
-                gatewayId: proxy.gatewayId,
-                address: bleConnection.mac,
-                handle: message.handle,
-                data: message.data,
-            });
+            this.reportNotification(proxy, bleConnection, Number(message.handle), message.data);
+        });
+    }
+
+    /**
+     * Passes a notification or indication on to ioBroker.ble
+     *
+     * @param proxy - The proxy
+     * @param connection - The connection
+     * @param handle - Handle of the characteristic
+     * @param data - The value, base64 encoded
+     */
+    protected reportNotification(proxy: ProxyState, connection: BleConnection, handle: number, data: string): void {
+        if (!this.target) {
+            return;
+        }
+        this.adapter.sendTo(this.target, 'gateway:notification', {
+            gatewayId: proxy.gatewayId,
+            address: connection.mac,
+            handle,
+            data,
         });
     }
 
@@ -840,7 +902,7 @@ export class BleGattBridge {
      * @param timeoutMs - How long to wait
      * @param connection - The connection the request is about, it rejects the request when it ends
      */
-    private request<T>(
+    protected request<T>(
         client: Client,
         message: unknown,
         responseType: string,
@@ -932,18 +994,7 @@ export class BleGattBridge {
         if (typeof address !== 'string' || !MAC_REGEX.test(address)) {
             throw invalid('"address" must be a MAC address in lowercase with colons');
         }
-        const command: GattCommand = {
-            gatewayId,
-            mac: address,
-            address: addressFromMac(address),
-            handle: 0,
-            data: Buffer.alloc(0),
-            withResponse: true,
-            addressType: 0,
-            epoch: 0,
-            sequence: [],
-            readAfter: false,
-        };
+        const command = commandFor(gatewayId, address);
         if (
             ['gatt:read', 'gatt:write', 'gatt:writeDescriptor', 'gatt:subscribe', 'gatt:writeSequence'].includes(
                 obj.command,
@@ -1007,6 +1058,23 @@ export class BleGattBridge {
     }
 
     /**
+     * The proxy with this gateway ID
+     *
+     * @param gatewayId - ID of the proxy
+     */
+    protected proxyOf(gatewayId: string): ProxyState {
+        const gateway = this.forwarder.findGateway(gatewayId);
+        const proxy = gateway && this.proxies.get(gateway.host);
+        if (!gateway || !proxy || proxy.client !== gateway.client) {
+            throw new GatewayError(
+                'UNKNOWN_GATEWAY',
+                `${gatewayId} is not a Bluetooth proxy that can connect to BLE devices`,
+            );
+        }
+        return proxy;
+    }
+
+    /**
      * Executes a gatt:* command
      *
      * @param obj - The message
@@ -1014,16 +1082,10 @@ export class BleGattBridge {
      */
     private async execute(obj: ioBroker.Message): Promise<unknown> {
         const command = this.parse(obj);
-        const gateway = this.forwarder.findGateway(command.gatewayId);
-        const proxy = gateway && this.proxies.get(gateway.host);
-        if (!gateway || !proxy || proxy.client !== gateway.client) {
-            throw new GatewayError(
-                'UNKNOWN_GATEWAY',
-                `${command.gatewayId} is not a Bluetooth proxy that can connect to BLE devices`,
-            );
-        }
+        const proxy = this.proxyOf(command.gatewayId);
 
         if (obj.command === 'gatt:connect') {
+            this.seenEpoch(command.epoch);
             return this.connect(proxy, command);
         }
         const connection = proxy.connections.get(command.address);
@@ -1053,10 +1115,14 @@ export class BleGattBridge {
     /**
      * @param proxy - The proxy
      * @param command - The command
+     * @param deadlineMs - How long it may take, waiting for the release of an earlier connection included
      */
-    private async connect(proxy: ProxyState, command: GattCommand): Promise<{ mtu: number }> {
-        this.seenEpoch(command.epoch);
-        const deadline = this.now() + CONNECT_DEADLINE_MS;
+    protected async connect(
+        proxy: ProxyState,
+        command: GattCommand,
+        deadlineMs: number = CONNECT_DEADLINE_MS,
+    ): Promise<{ mtu: number }> {
+        const deadline = this.now() + deadlineMs;
 
         const stale = proxy.connections.get(command.address);
         if (stale) {
@@ -1230,16 +1296,18 @@ export class BleGattBridge {
      * @param proxy - The proxy
      * @param command - The command
      * @param connection - The connection
+     * @param timeoutMs - How long to wait for the release
      */
-    private async disconnect(
+    protected async disconnect(
         proxy: ProxyState,
         command: GattCommand,
         connection: BleConnection,
+        timeoutMs: number = TIMEOUTS_MS.disconnect,
     ): Promise<Record<string, never>> {
         proxy.connections.delete(command.address);
         this.abortPending(connection, `The connection to ${connection.mac} was closed`);
         const release = this.sendDisconnect(proxy, command.address, true);
-        if (!(await this.within(release.done, TIMEOUTS_MS.disconnect))) {
+        if (!(await this.within(release.done, timeoutMs))) {
             // The next connect to the address waits for the release (released())
             this.adapter.log.debug(`${proxy.gatewayId} has not released the slot of ${connection.mac} yet`);
         }
@@ -1253,7 +1321,7 @@ export class BleGattBridge {
      * @param command - The command
      * @param connection - The connection
      */
-    private async getServices(
+    protected async getServices(
         proxy: ProxyState,
         command: GattCommand,
         connection: BleConnection,
@@ -1287,7 +1355,7 @@ export class BleGattBridge {
      * @param connection - The connection
      * @param timeoutMs - How long to wait for the proxy
      */
-    private async read(
+    protected async read(
         proxy: ProxyState,
         command: GattCommand,
         connection: BleConnection,
@@ -1311,7 +1379,7 @@ export class BleGattBridge {
      * @param connection - The connection
      * @param timeoutMs - How long to wait for the proxy
      */
-    private async write(
+    protected async write(
         proxy: ProxyState,
         command: GattCommand,
         connection: BleConnection,
@@ -1410,11 +1478,13 @@ export class BleGattBridge {
      * @param proxy - The proxy
      * @param command - The command
      * @param connection - The connection
+     * @param timeoutMs - How long to wait for the proxy
      */
-    private async writeDescriptor(
+    protected async writeDescriptor(
         proxy: ProxyState,
         command: GattCommand,
         connection: BleConnection,
+        timeoutMs: number = TIMEOUTS_MS.write,
     ): Promise<Record<string, never>> {
         await this.request(
             proxy.client,
@@ -1422,32 +1492,36 @@ export class BleGattBridge {
             'BluetoothGATTWriteResponse',
             r => Number(r.address) === command.address && r.handle === command.handle,
             error => error.address === command.address && error.handle === command.handle,
-            TIMEOUTS_MS.write,
+            timeoutMs,
             connection,
         );
         return {};
     }
 
     /**
-     * Lets the proxy pass the notifications (or indications) of a characteristic on. The CCCD of the device is
-     * switched on by ioBroker.ble with gatt:writeDescriptor.
+     * Lets the proxy pass the notifications (or indications) of a characteristic on, or no longer. The CCCD of the
+     * device is switched on by ioBroker.ble with gatt:writeDescriptor.
      *
      * @param proxy - The proxy
      * @param command - The command
      * @param connection - The connection
+     * @param enable - Whether to pass them on
+     * @param timeoutMs - How long to wait for the proxy
      */
-    private async subscribe(
+    protected async subscribe(
         proxy: ProxyState,
         command: GattCommand,
         connection: BleConnection,
+        enable = true,
+        timeoutMs: number = TIMEOUTS_MS.notify,
     ): Promise<Record<string, never>> {
         await this.request(
             proxy.client,
-            new pb.BluetoothGATTNotifyRequest([command.address, command.handle, true]),
+            new pb.BluetoothGATTNotifyRequest([command.address, command.handle, enable]),
             'BluetoothGATTNotifyResponse',
             r => Number(r.address) === command.address && r.handle === command.handle,
             error => error.address === command.address && error.handle === command.handle,
-            TIMEOUTS_MS.notify,
+            timeoutMs,
             connection,
         );
         return {};

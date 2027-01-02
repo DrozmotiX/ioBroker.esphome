@@ -3,14 +3,30 @@ import type { Client, DeviceInfoResponse } from '@2colors/esphome-native-api';
 
 // Forwards the BLE advertisements ESPHome Bluetooth proxies receive to ioBroker.ble-gateway or ioBroker.ble2.
 //
-// Both accept them from other adapters with the same message:
-// sendTo('ble-gateway.0', 'gateway:advertisements', { gatewayId, items }). ioBroker.ble-gateway distributes them to
-// adapters that decode them, e.g. ioBroker.ble; ioBroker.ble2 decodes them itself (BTHome, Xiaomi, ...).
+// Both accept them from other adapters with the same payload:
+// sendTo('ble-gateway.0', 'radio:advertisements', { gatewayId, items }). Only the command of ioBroker.ble2 has another
+// name, 'gateway:advertisements'. ioBroker.ble-gateway distributes them to adapters that decode them, e.g.
+// ioBroker.ble; ioBroker.ble2 decodes them itself (BTHome, Xiaomi, ...).
 // This adapter owns the API connection to the device, so it is the one that can deliver them. It passes the
 // raw payload on without looking into it; everything that is Bluetooth knowledge stays in the receiving adapters.
 
-/** Command that takes a batch of advertisements, the same for every target */
-export const BLE_GATEWAY_COMMAND = 'gateway:advertisements';
+/**
+ * Whether the target is an instance of ioBroker.ble-gateway. Otherwise it is one of ioBroker.ble2.
+ *
+ * @param target - Instance, see bleTargetInstance()
+ */
+export function isBleGateway(target: string | null): boolean {
+    return !!target?.startsWith('ble-gateway.');
+}
+
+/**
+ * Command that takes a batch of advertisements
+ *
+ * @param target - Instance, see bleTargetInstance()
+ */
+export function advertisementsCommand(target: string): string {
+    return isBleGateway(target) ? 'radio:advertisements' : 'gateway:advertisements';
+}
 
 /** The targets accept at most this many advertisements per message */
 export const MAX_ADVERTISEMENTS_PER_MESSAGE = 500;
@@ -20,6 +36,9 @@ const FEATURE_RAW_ADVERTISEMENTS = 1 << 5;
 
 /** Type of the API message with a batch of raw advertisements */
 const RAW_ADVERTISEMENTS_MESSAGE = 'BluetoothLERawAdvertisementsResponse';
+
+/** So many BLE devices are remembered with their kind of address. Phones change theirs every few minutes. */
+export const MAX_ADDRESS_TYPES = 2000;
 
 /** An advertisement as the targets expect it */
 export interface GatewayAdvertisement {
@@ -33,7 +52,7 @@ export interface GatewayAdvertisement {
     data: string;
 }
 
-/** Payload of the "gateway:advertisements" message */
+/** Payload of the message with advertisements */
 export interface GatewayAdvertisementsMessage {
     /** Identifies the proxy within this instance, see gatewayId() */
     gatewayId: string;
@@ -219,6 +238,8 @@ export class BleForwarder {
     /** Devices by host (IP address) */
     private readonly gateways = new Map<string, Gateway>();
     private heartbeatTimer: unknown;
+    /** Kind of the address of the BLE devices received, the one heard last at the end */
+    private readonly addressTypes = new Map<string, 'public' | 'random'>();
 
     /** Instance the advertisements go to, see bleTargetInstance(); null when forwarding is disabled */
     public readonly target: string | null;
@@ -392,6 +413,15 @@ export class BleForwarder {
         return this.listGateways().find(gateway => gateway.gatewayId === gatewayId);
     }
 
+    /**
+     * Kind of the address of a BLE device, needed to connect to it. Undefined if no proxy received the device.
+     *
+     * @param address - MAC address in lowercase with colons
+     */
+    public addressType(address: string): 'public' | 'random' | undefined {
+        return this.addressTypes.get(address);
+    }
+
     /** Stops forwarding. To be called before the clients are disconnected. */
     public stop(): void {
         if (this.heartbeatTimer !== undefined) {
@@ -427,6 +457,7 @@ export class BleForwarder {
                 // BLE devices repeat their advertisement several times a second. Within one batch the same
                 // payload of the same device is sent once, with the signal strength measured last.
                 gateway.queue.set(`${item.address}|${item.data}`, item);
+                this.rememberAddressType(item.address, item.addressType);
             }
         }
 
@@ -437,6 +468,21 @@ export class BleForwarder {
                 gateway.flushTimer = undefined;
                 this.flush(gateway);
             }, this.options.flushIntervalMs);
+        }
+    }
+
+    /**
+     * @param address - MAC address in lowercase with colons
+     * @param addressType - Kind of the address
+     */
+    private rememberAddressType(address: string, addressType: GatewayAdvertisement['addressType']): void {
+        if (addressType === 'unknown') {
+            return;
+        }
+        this.addressTypes.delete(address);
+        this.addressTypes.set(address, addressType);
+        if (this.addressTypes.size > MAX_ADDRESS_TYPES) {
+            this.addressTypes.delete(this.addressTypes.keys().next().value!);
         }
     }
 
@@ -481,7 +527,7 @@ export class BleForwarder {
         }
         gateway.lastSent = this.options.now();
         try {
-            this.adapter.sendTo(this.target, BLE_GATEWAY_COMMAND, { gatewayId: gateway.id, items });
+            this.adapter.sendTo(this.target, advertisementsCommand(this.target), { gatewayId: gateway.id, items });
         } catch (error) {
             this.adapter.log.debug(
                 `Could not forward BLE advertisements to ${this.target}: ${error instanceof Error ? error.message : String(error)}`,

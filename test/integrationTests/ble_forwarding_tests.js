@@ -3,9 +3,10 @@
  *
  * Devices with the bluetooth_proxy component receive the advertisements of BLE devices around them. With
  * "Forward BLE advertisements to" set, the adapter asks them for these advertisements and delivers them to
- * ioBroker.ble-gateway or ioBroker.ble2 (src/lib/bleForwarder.ts), with the same message for both:
+ * ioBroker.ble-gateway or ioBroker.ble2 (src/lib/bleForwarder.ts), with the same payload for both:
  *
- *   sendTo('ble-gateway.0', 'gateway:advertisements', { gatewayId, items: [{ address, addressType, rssi, data }] })
+ *   sendTo('ble-gateway.0', 'radio:advertisements', { gatewayId, items: [{ address, addressType, rssi, data }] })
+ *   sendTo('ble2.0', 'gateway:advertisements', the same)
  *
  * The suite runs the adapter against a fake Bluetooth proxy (fakeBluetoothProxy.js, real API protocol on
  * 127.0.0.1:6053) and takes the place of the receiving adapter by reading the messages sent to its instance. It
@@ -67,7 +68,8 @@ class BleInbox {
      * @param {string} [instance] - The receiving instance
      */
     constructor(harness, instance = BLE_INSTANCE) {
-        /** "gateway:advertisements" messages in the order they arrived: { command, message, from, callback } */
+        const command = instance === BLE_GATEWAY_INSTANCE ? 'radio:advertisements' : 'gateway:advertisements';
+        /** Messages with advertisements in the order they arrived: { command, message, from, callback } */
         this.messages = [];
         /** Commands of all other messages */
         this.otherCommands = [];
@@ -76,10 +78,10 @@ class BleInbox {
             if (id !== `messagebox.system.adapter.${instance}` || !message) {
                 return;
             }
-            if (message.command === 'gateway:advertisements') {
+            if (message.command === command) {
                 this.messages.push(message);
             } else {
-                // Bluetooth proxies that can connect are also announced with "gateway:announce" (ble_gatt_tests.js)
+                // Bluetooth proxies that can connect are also announced (ble_gatt_tests.js)
                 this.otherCommands.push(message.command);
             }
         };
@@ -290,7 +292,6 @@ exports.runTests = function (suite) {
         before(async function () {
             this.timeout(60000);
             harness = getHarness();
-            // Can connect to BLE devices, which is not used with ioBroker.ble-gateway
             proxy = new FakeBluetoothProxy({ name: PROXY_NAME, mac: PROXY_MAC });
             await proxy.start();
 
@@ -311,7 +312,7 @@ exports.runTests = function (suite) {
             }
         });
 
-        it('gets the proxy and its advertisements with the same message', async function () {
+        it('gets the proxy and its advertisements with the same payload', async function () {
             this.timeout(60000);
 
             await waitForProxyOnline(harness);
@@ -335,10 +336,8 @@ exports.runTests = function (suite) {
             });
         });
 
-        it('is not offered connections to BLE devices', async function () {
-            this.timeout(60000);
-            await delay(1000);
-            expect(inbox.otherCommands).to.deep.equal([]);
+        it('gets nothing but the messages of a remote radio', function () {
+            expect(new Set(inbox.otherCommands)).to.deep.equal(new Set(['radio:announce']));
         });
     });
 

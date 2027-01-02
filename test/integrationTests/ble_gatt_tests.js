@@ -10,6 +10,9 @@
  * The suite runs the adapter against a fake Bluetooth proxy (fakeBluetoothProxy.js, real API protocol on
  * 127.0.0.1:6053) and takes the place of ioBroker.ble: it answers "gateway:announce", sends the gatt:* commands
  * in the name of ble.0 and reads what the adapter sends back. No Python, no hardware and no ioBroker.ble needed.
+ *
+ * The last suite does the same in the name of ble-gateway.0, with the messages of ioBroker.ble-gateway
+ * (src/lib/bleRadioBridge.ts): radio:announce, radio, radio:result, radio:notify and radio:disconnected.
  */
 
 const { expect } = require('chai');
@@ -24,6 +27,8 @@ const ONLINE_STATE = `${NAMESPACE}.${PROXY_ID}.info._online`;
 
 const BLE_INSTANCE = 'ble.0';
 const BLE_FROM = `system.adapter.${BLE_INSTANCE}`;
+const BLE_GATEWAY_INSTANCE = 'ble-gateway.0';
+const BLE_GATEWAY_FROM = `system.adapter.${BLE_GATEWAY_INSTANCE}`;
 const OTHER_FROM = 'system.adapter.test.0';
 
 /** A pvvx thermometer and a second BLE device */
@@ -177,11 +182,83 @@ class FakeBle {
 }
 
 /**
- * Prepares an adapter instance that knows the fake proxy and forwards to ble.0
+ * Takes the place of ioBroker.ble-gateway: sends "radio" commands and collects the messages
+ */
+class FakeBleGateway {
+    /**
+     * @param {object} harness - Integration test harness
+     */
+    constructor(harness) {
+        this.harness = harness;
+        /** Messages in the order they arrived: { command, message, from, callback } */
+        this.messages = [];
+        this.nextReq = 1;
+        this.onStateChange = (id, message) => {
+            if (id !== `messagebox.${BLE_GATEWAY_FROM}` || !message) {
+                return;
+            }
+            this.messages.push(message);
+            if (message.callback) {
+                harness.dbConnection.pushMessage(
+                    message.from,
+                    {
+                        command: message.command,
+                        message: { ok: true },
+                        from: BLE_GATEWAY_FROM,
+                        callback: { ...message.callback, ack: true },
+                    },
+                    () => {},
+                );
+            }
+        };
+        harness.on('stateChange', this.onStateChange);
+        harness.dbConnection.subscribeMessage(BLE_GATEWAY_FROM);
+    }
+
+    /** Stops collecting */
+    close() {
+        this.harness.removeListener('stateChange', this.onStateChange);
+    }
+
+    /**
+     * @param {string} command - e.g. "radio:announce"
+     * @returns {any[]} The payloads of the messages with this command
+     */
+    received(command) {
+        return this.messages.filter(m => m.command === command).map(m => m.message);
+    }
+
+    /**
+     * Sends a command and resolves with its result, without gatewayId and req
+     *
+     * @param {string} op - e.g. "read"
+     * @param {object} message - The payload, gatewayId and req are added
+     * @returns {Promise<any>} The result
+     */
+    async radio(op, message) {
+        const req = this.nextReq++;
+        this.harness.dbConnection.pushMessage(
+            `system.adapter.${NAMESPACE}`,
+            { command: 'radio', message: { gatewayId: PROXY_NAME, req, op, ...message }, from: BLE_GATEWAY_FROM },
+            () => {},
+        );
+        const { gatewayId, ...answer } = await waitFor(
+            () => this.received('radio:result').find(m => m.req === req),
+            `the result of "${op}"`,
+        );
+        expect(gatewayId).to.equal(PROXY_NAME);
+        delete answer.req;
+        return answer;
+    }
+}
+
+/**
+ * Prepares an adapter instance that knows the fake proxy
  *
  * @param {object} harness - Integration test harness
+ * @param {string} [target] - The instance it forwards to
  */
-async function prepareInstance(harness) {
+async function prepareInstance(harness, target = BLE_INSTANCE) {
     await harness.objects.setObjectAsync(`${NAMESPACE}.${PROXY_ID}`, {
         type: 'device',
         common: { name: PROXY_NAME },
@@ -202,7 +279,7 @@ async function prepareInstance(harness) {
             ESPHomeDashboardVersion: '2026.6.5',
             PillowVersion: 'Auto Detect',
             reconnectInterval: 1,
-            bleForwardInstance: BLE_INSTANCE,
+            bleForwardInstance: target,
         },
     });
 }
@@ -526,6 +603,138 @@ exports.runTests = function (suite) {
 
             expect(proxy.gattLog).to.include(`disconnect ${SECOND_ADDRESS}`);
             expect(proxy.bleConnections.size).to.equal(0);
+        });
+    });
+    suite('BLE GATT - ioBroker.ble-gateway as target', getHarness => {
+        let harness;
+        let proxy;
+        let gateway;
+        let conn;
+
+        before(async function () {
+            this.timeout(90000);
+            harness = getHarness();
+            proxy = new FakeBluetoothProxy({ name: PROXY_NAME, mac: PROXY_MAC });
+            await proxy.start();
+            await prepareInstance(harness, BLE_GATEWAY_INSTANCE);
+            gateway = new FakeBleGateway(harness);
+            await harness.startAdapterAndWait();
+            await waitFor(
+                () => gateway.received('radio:announce').some(m => m.freeConnections === 3),
+                'the proxy to be announced with its free connections',
+            );
+        });
+
+        after(async () => {
+            if (gateway) {
+                gateway.close();
+            }
+            if (harness && harness.isAdapterRunning()) {
+                await harness.stopAdapter();
+            }
+            if (proxy) {
+                await proxy.stop();
+            }
+        });
+
+        /** The proxy receives the device, then ioBroker.ble-gateway connects to it */
+        async function connect() {
+            const before = gateway.received('radio:advertisements').length;
+            proxy.sendAdvertisements([{ address: DEVICE_ADDRESS, rssi: -60, addressType: 0, hex: '020106' }]);
+            await waitFor(() => gateway.received('radio:advertisements').length > before, 'the advertisement');
+            return gateway.radio('connect', { address: DEVICE_MAC, connectTimeoutMs: 15000 });
+        }
+
+        it('announces the proxy like a remote radio', function () {
+            expect(gateway.received('radio:announce').at(-1)).to.deep.equal({
+                gatewayId: PROXY_NAME,
+                gatt: true,
+                writeAndSubscribe: true,
+                maxConnections: 3,
+                freeConnections: 3,
+            });
+            expect(gateway.messages.filter(m => m.command.startsWith('gateway:'))).to.deep.equal([]);
+        });
+
+        it('connects and lists the characteristics', async function () {
+            this.timeout(30000);
+
+            const answer = await connect();
+
+            conn = answer.conn;
+            expect(conn).to.be.a('number');
+            expect(answer).to.deep.equal({
+                ok: true,
+                conn,
+                mtu: 247,
+                characteristics: [
+                    {
+                        serviceUuid: '00001f10-0000-1000-8000-00805f9b34fb',
+                        uuid: '00001f1f-0000-1000-8000-00805f9b34fb',
+                        properties: ['read', 'write', 'notify'],
+                    },
+                ],
+            });
+        });
+
+        it('writes, reads and subscribes by UUID', async function () {
+            this.timeout(30000);
+            const characteristic = '1f1f';
+
+            const written = await gateway.radio('write', {
+                conn,
+                characteristic,
+                data: '23e8',
+                withoutResponse: false,
+            });
+            expect(written).to.deep.equal({ ok: true });
+            expect(await gateway.radio('read', { conn, characteristic })).to.deep.equal({ ok: true, data: '23e8' });
+            const subscribed = await gateway.radio('subscribe', { conn, characteristic, passive: false });
+            expect(subscribed).to.deep.equal({ ok: true });
+            expect(proxy.descriptorWrites).to.deep.equal([{ address: DEVICE_ADDRESS, handle: 33, hex: '0100' }]);
+
+            proxy.notify(DEVICE_ADDRESS, 32, '33a10b');
+            await waitFor(() => gateway.received('radio:notify').length > 0, 'the notification');
+            expect(gateway.received('radio:notify')).to.deep.equal([
+                {
+                    gatewayId: PROXY_NAME,
+                    conn,
+                    service: '00001f10-0000-1000-8000-00805f9b34fb',
+                    characteristic: '00001f1f-0000-1000-8000-00805f9b34fb',
+                    data: '33a10b',
+                },
+            ]);
+        });
+
+        it('reports the connection when the proxy is lost, and connects again once it is back', async function () {
+            this.timeout(60000);
+
+            proxy.dropConnections();
+
+            const [ended] = await waitFor(() => {
+                const received = gateway.received('radio:disconnected');
+                return received.length > 0 && received;
+            }, 'the end of the connection');
+            expect(ended).to.include({ gatewayId: PROXY_NAME, conn });
+            const offers = gateway.received('radio:announce').map(m => m.gatt);
+            expect(offers).to.include(false);
+
+            // A proxy without power has no connections left when it is back
+            proxy.bleConnections.clear();
+            proxy.freeSlots = 3;
+            await waitFor(() => gateway.received('radio:announce').at(-1).gatt, 'the proxy to be back', 30000);
+            const answer = await connect();
+            expect(answer.ok).to.equal(true);
+            expect(answer.conn).to.not.equal(conn);
+        });
+
+        it('closes the connections when ioBroker.ble-gateway stops', async function () {
+            this.timeout(30000);
+            expect(proxy.bleConnections.size).to.equal(1);
+
+            await harness.states.setStateAsync(`${BLE_GATEWAY_FROM}.alive`, { val: false, ack: true });
+
+            await waitFor(() => proxy.bleConnections.size === 0, 'the disconnect', 5000);
         });
     });
 };
