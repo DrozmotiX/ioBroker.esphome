@@ -36,7 +36,7 @@
     "hlpInputEncryptionKey": "Proporcionar clave de cifrado específica del dispositivo (preferido)",
     "hlpOfflineNotifications": "Envía una notificación de ioBroker cuando un dispositivo que estaba conectado permanece sin conexión durante el tiempo configurado.",
     "hlpPillowVersion": "Elija qué versión de Pillow debe utilizarse",
-    "hlpPingAttempts": "Número de pings fallidos consecutivos antes de considerar el dispositivo fuera de línea (predeterminado: 1)",
+    "hlpPingAttempts": "Número de pings fallidos consecutivos antes de considerar el dispositivo fuera de línea (predeterminado: 3)",
     "hlpPingInterval": "Con qué frecuencia se hace ping a un dispositivo conectado para comprobar que sigue en línea (predeterminado: 5)",
     "hlpReconnectInterval": "Tiempo de espera antes de reintentar la conexión a un dispositivo desconectado (predeterminado: 30)",
     "hlpResetPythonEnv": "Elimina el entorno de Python del ESPHome Dashboard integrado. Se vuelve a instalar en el próximo inicio del adaptador. Úselo si el dashboard no se inicia por una instalación dañada.",

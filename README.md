@@ -64,6 +64,8 @@ If you like my work, please consider a personal donation
 - (@DutchmanNL) **FIXED**: A device removed within two seconds after its settings were changed is not added again
 - (@DutchmanNL) **FIXED**: "Reset Python environment" shows why the environment could not be removed, e.g. missing permissions, instead of waiting forever. It is refused while the environment is being installed
 - (@DutchmanNL) **FIXED**: The reconnect interval has one default of 30 seconds: the admin field, its help text and an empty field now match what new installations get (#579)
+- (@SimonFischer04) **FIXED**: A device that was without power or network is found again sooner: an attempt to connect ends after 10 seconds without an answer, before it could take more than two minutes
+- (@SimonFischer04) **CHANGED**: New installations drop the connection to a device after 3 missed pings instead of 1, so a short Wi-Fi dropout no longer disconnects it. An instance that already has the setting "Ping attempts before offline" keeps its value
 - (@DutchmanNL) **CHANGED**: The ESPHome API library is used from its original package `@2colors/esphome-native-api` again, it contains the fixes of the temporary fork since 1.3.8
 - (@DutchmanNL) **FIXED**: The adapter no longer reads environment variables to fetch the ESPHome versions, for compact mode (#560)
 - (@DutchmanNL) **DOCS**: The user documentation (English and German) is linked from the README and the adapter information, and the log and dashboard pages describe the fixes above
